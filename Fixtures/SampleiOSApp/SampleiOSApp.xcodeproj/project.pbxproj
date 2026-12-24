@@ -1,0 +1,290 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* AppDelegate.swift */; };
+		AA0000020000000000000001 /* SampleiOSSwiftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000030000000000000001 /* SampleiOSSwiftTests.swift */; };
+		AA0000030000000000000001 /* SampleiOSObjCTests.m in Sources */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000001 /* SampleiOSObjCTests.m */; };
+		AA0000040000000000000001 /* GTestXCTest in Frameworks */ = {isa = PBXBuildFile; productRef = EE0000020000000000000001 /* GTestXCTest */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		CC0000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 110000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 220000010000000000000001;
+			remoteInfo = SampleiOSApp;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		BB0000020000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000030000000000000001 /* SampleiOSSwiftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleiOSSwiftTests.swift; sourceTree = "<group>"; };
+		BB0000040000000000000001 /* SampleiOSObjCTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SampleiOSObjCTests.m; sourceTree = "<group>"; };
+		BB0000050000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000060000000000000001 /* SampleiOSApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SampleiOSApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000070000000000000001 /* SampleiOSAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SampleiOSAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		330000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		330000020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000040000000000000001 /* GTestXCTest in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		440000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				440000020000000000000001 /* SampleiOSApp */,
+				440000030000000000000001 /* SampleiOSAppTests */,
+				440000040000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		440000020000000000000001 /* SampleiOSApp */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* AppDelegate.swift */,
+				BB0000020000000000000001 /* Info.plist */,
+			);
+			path = SampleiOSApp;
+			sourceTree = "<group>";
+		};
+		440000030000000000000001 /* SampleiOSAppTests */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000030000000000000001 /* SampleiOSSwiftTests.swift */,
+				BB0000040000000000000001 /* SampleiOSObjCTests.m */,
+				BB0000050000000000000001 /* Info.plist */,
+			);
+			path = SampleiOSAppTests;
+			sourceTree = "<group>";
+		};
+		440000040000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000060000000000000001 /* SampleiOSApp.app */,
+				BB0000070000000000000001 /* SampleiOSAppTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		220000010000000000000001 /* SampleiOSApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 660000020000000000000001 /* Build configuration list for PBXNativeTarget "SampleiOSApp" */;
+			buildPhases = (
+				550000010000000000000001 /* Sources */,
+				330000010000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SampleiOSApp;
+			productName = SampleiOSApp;
+			productReference = BB0000060000000000000001 /* SampleiOSApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		220000020000000000000001 /* SampleiOSAppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 660000030000000000000001 /* Build configuration list for PBXNativeTarget "SampleiOSAppTests" */;
+			buildPhases = (
+				550000020000000000000001 /* Sources */,
+				330000020000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				DD0000010000000000000001 /* PBXTargetDependency */,
+			);
+			name = SampleiOSAppTests;
+			packageProductDependencies = (
+				EE0000020000000000000001 /* GTestXCTest */,
+			);
+			productName = SampleiOSAppTests;
+			productReference = BB0000070000000000000001 /* SampleiOSAppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		110000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					220000020000000000000001 = {
+						TestTargetID = 220000010000000000000001;
+					};
+				};
+			};
+			buildConfigurationList = 660000010000000000000001 /* Build configuration list for PBXProject "SampleiOSApp" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = 440000010000000000000001;
+			packageReferences = (
+				EE0000010000000000000001 /* XCLocalSwiftPackageReference "../.." */,
+			);
+			productRefGroup = 440000040000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				220000010000000000000001 /* SampleiOSApp */,
+				220000020000000000000001 /* SampleiOSAppTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		550000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* AppDelegate.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		550000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000020000000000000001 /* SampleiOSSwiftTests.swift in Sources */,
+				AA0000030000000000000001 /* SampleiOSObjCTests.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		DD0000010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 220000010000000000000001 /* SampleiOSApp */;
+			targetProxy = CC0000010000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		770000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		770000020000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				INFOPLIST_FILE = SampleiOSApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.gtestxctest.SampleiOSApp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		770000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				INFOPLIST_FILE = SampleiOSAppTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.gtestxctest.SampleiOSAppTests;
+				PRODUCT_MODULE_NAME = SampleiOSAppTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SampleiOSApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SampleiOSApp";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		660000010000000000000001 /* Build configuration list for PBXProject "SampleiOSApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				770000010000000000000001 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		660000020000000000000001 /* Build configuration list for PBXNativeTarget "SampleiOSApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				770000020000000000000001 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		660000030000000000000001 /* Build configuration list for PBXNativeTarget "SampleiOSAppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				770000030000000000000001 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		EE0000010000000000000001 /* XCLocalSwiftPackageReference "../.." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../..";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		EE0000020000000000000001 /* GTestXCTest */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = EE0000010000000000000001 /* XCLocalSwiftPackageReference "../.." */;
+			productName = GTestXCTest;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 110000010000000000000001 /* Project object */;
+}

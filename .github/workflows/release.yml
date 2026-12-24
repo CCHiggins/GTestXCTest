@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-release:
+    name: Verify & Publish GitHub Release
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build package
+        run: swift build
+
+      - name: Audit exported symbols
+        run: ./Scripts/audit_symbols.sh
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Run unit tests under Thread Sanitizer
+        run: swift test --sanitize=thread
+
+      - name: Run unit tests under Address Sanitizer
+        run: swift test --sanitize=address
+
+      - name: Run E2E macOS fixture, CLI flag & host GoogleTest coexistence tests
+        run: ./Scripts/run_e2e_tests.sh
+
+      - name: Run E2E Xcode + iOS Simulator tests
+        run: ./Scripts/run_ios_e2e_tests.sh
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PRERELEASE_FLAG=""
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "GTestXCTest ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            ${PRERELEASE_FLAG}
