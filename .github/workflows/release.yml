@@ -13,6 +13,7 @@ jobs:
   verify-and-release:
     name: Verify & Publish GitHub Release
     runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v6
