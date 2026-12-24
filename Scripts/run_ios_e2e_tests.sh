@@ -11,39 +11,72 @@ if [[ ! -x "${PYTHON_BIN}" ]]; then
 fi
 
 WORK_DIR="$(mktemp -d /tmp/gx-ios-e2e.XXXXXX)"
-trap 'rm -rf "${WORK_DIR}"' EXIT
 DERIVED_DATA="${WORK_DIR}/DerivedData"
-
 SIM_UDID="${IOS_SIMULATOR_UDID:-}"
-if [[ -z "${SIM_UDID}" ]]; then
-  SIM_UDID="$("${PYTHON_BIN}" - << 'PYEOF'
+SHUTDOWN_SIM_ON_EXIT=0
+
+cleanup() {
+  if [[ "${SHUTDOWN_SIM_ON_EXIT}" -eq 1 && -n "${SIM_UDID}" ]]; then
+    echo "==> Shutting down pre-booted iOS Simulator (${SIM_UDID})..."
+    xcrun simctl shutdown "${SIM_UDID}" >/dev/null 2>&1 || true
+  fi
+  rm -rf "${WORK_DIR}"
+}
+trap cleanup EXIT
+
+# Select an available iPhone simulator (preferring one that is already booted,
+# otherwise picking the newest iOS runtime). Also reports whether it is already booted.
+SIM_INFO="$("${PYTHON_BIN}" - "${SIM_UDID}" << 'PYEOF'
 import json, subprocess, sys
 
+requested_udid = sys.argv[1]
 raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
 data = json.loads(raw)
+
 candidates = []
 for runtime, devices in data.get("devices", {}).items():
     if "iOS" not in runtime:
         continue
-    # Extract numeric version tuple from runtime identifier (e.g. SimRuntime.iOS-27-3)
     ver_part = runtime.rsplit("iOS-", 1)[-1]
     ver_tuple = tuple(int(x) for x in ver_part.split("-") if x.isdigit())
     for dev in devices:
-        if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
-            candidates.append((ver_tuple, dev["name"], dev["udid"]))
+        if not dev.get("isAvailable"):
+            continue
+        is_booted = 1 if dev.get("state") == "Booted" else 0
+        if requested_udid:
+            if dev.get("udid") == requested_udid:
+                print(f"{dev['udid']}|{is_booted}|{dev.get('name', 'iPhone')}")
+                sys.exit(0)
+        elif "iPhone" in dev.get("name", ""):
+            candidates.append((is_booted, ver_tuple, dev["name"], dev["udid"]))
+
+if requested_udid:
+    print(f"error: requested simulator UDID {requested_udid} not found", file=sys.stderr)
+    sys.exit(1)
 
 if not candidates:
     print("error: no available iPhone simulator found", file=sys.stderr)
     sys.exit(1)
 
-candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-print(candidates[0][2])
+candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+top = candidates[0]
+print(f"{top[3]}|{top[0]}|{top[2]}")
 PYEOF
 )"
-fi
 
+IFS='|' read -r SIM_UDID SIM_ALREADY_BOOTED SIM_NAME <<< "${SIM_INFO}"
 DESTINATION="platform=iOS Simulator,id=${SIM_UDID}"
-echo "==> Using iOS Simulator destination: ${DESTINATION}"
+echo "==> Using iOS Simulator destination: ${SIM_NAME} (${DESTINATION})"
+
+# Start booting the simulator BEFORE build-for-testing so cold simulator boot
+# overlaps with Xcode compilation rather than stalling the first test run.
+if [[ "${SIM_ALREADY_BOOTED}" -eq 0 ]]; then
+  echo "==> Pre-booting iOS Simulator in background during build..."
+  xcrun simctl boot "${SIM_UDID}" >/dev/null 2>&1 || true
+  SHUTDOWN_SIM_ON_EXIT=1
+else
+  echo "==> iOS Simulator is already booted; reusing warm instance."
+fi
 
 echo "==> Building SampleiOSApp + SampleiOSAppTests for iOS Simulator..."
 xcodebuild build-for-testing \
@@ -53,14 +86,24 @@ xcodebuild build-for-testing \
   -derivedDataPath "${DERIVED_DATA}" \
   -quiet
 
-echo "==> Running real xcodebuild test-without-building scenarios on iOS Simulator..."
-"${PYTHON_BIN}" - "${PROJECT_PATH}" "${SCHEME}" "${DESTINATION}" "${DERIVED_DATA}" "${WORK_DIR}" << 'PYEOF'
+XCTESTRUN_PATH="$(find "${DERIVED_DATA}/Build/Products" -maxdepth 2 -name '*.xctestrun' -type f | head -n 1 || true)"
+if [[ -z "${XCTESTRUN_PATH}" || ! -f "${XCTESTRUN_PATH}" ]]; then
+  echo "error: could not locate generated .xctestrun file under ${DERIVED_DATA}/Build/Products" >&2
+  exit 1
+fi
+
+echo "==> Waiting for iOS Simulator boot to complete..."
+xcrun simctl bootstatus "${SIM_UDID}" -b
+
+echo "==> Running real xcodebuild test-without-building scenarios using $(basename "${XCTESTRUN_PATH}")..."
+"${PYTHON_BIN}" - "${XCTESTRUN_PATH}" "${DESTINATION}" "${WORK_DIR}" << 'PYEOF'
 import os
 import re
 import subprocess
 import sys
+import time
 
-project_path, scheme, destination, derived_data, work_dir = sys.argv[1:6]
+xctestrun_path, destination, work_dir = sys.argv[1:4]
 
 ENABLED_SWIFT = {
     "SampleiOSAppTests.SimulatorMathTests.testAdd",
@@ -96,23 +139,26 @@ def normalize_test_name(cls, method):
         cls = f"SampleiOSAppTests.{cls}"
     return f"{cls}.{method}"
 
-def run_xcodebuild(env_overrides=None):
+def run_xcodebuild(label, env_overrides=None):
     env = {
         k: v for k, v in os.environ.items()
         if not k.startswith("GTEST_") and not k.startswith("TEST_RUNNER_GTEST_")
     }
     if env_overrides:
         env.update(env_overrides)
+    # Using -xctestrun avoids re-opening the .xcodeproj and re-resolving the
+    # Swift Package Graph on every scenario run.
     cmd = [
         "xcodebuild",
         "test-without-building",
-        "-project", project_path,
-        "-scheme", scheme,
+        "-xctestrun", xctestrun_path,
         "-destination", destination,
-        "-derivedDataPath", derived_data,
         "-parallel-testing-enabled", "NO",
     ]
+    start = time.monotonic()
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    elapsed = time.monotonic() - start
+    print(f"--> Scenario '{label}' finished in {elapsed:.1f}s (rc={proc.returncode})", flush=True)
     combined = proc.stdout + "\n" + proc.stderr
     executed = set()
     for m in CLASSIC_RE.finditer(combined):
@@ -125,28 +171,30 @@ def run_xcodebuild(env_overrides=None):
 
 def check(name, cond, detail=""):
     if not cond:
-        print(f"FAIL: {name}\n{detail}", file=sys.stderr)
+        print(f"FAIL: {name}\n{detail}", file=sys.stderr, flush=True)
         sys.exit(1)
-    print(f"PASS: {name}")
+    print(f"PASS: {name}", flush=True)
+
+total_start = time.monotonic()
 
 # 1. Default run: 6 enabled tests, 3 DISABLED_ tests skipped
-rc, executed, out = run_xcodebuild()
+rc, executed, out = run_xcodebuild("default")
 check("iOS Simulator default run exits 0", rc == 0, out)
 check("iOS Simulator default run executes exact 6 enabled tests", executed == ENABLED_ALL, f"got={sorted(executed)}\n{out[-2000:]}")
 
 # 2. TEST_RUNNER_GTEST_ALSO_RUN_DISABLED_TESTS=1
-rc, executed, out = run_xcodebuild({"TEST_RUNNER_GTEST_ALSO_RUN_DISABLED_TESTS": "1"})
+rc, executed, out = run_xcodebuild("also_run_disabled_tests", {"TEST_RUNNER_GTEST_ALSO_RUN_DISABLED_TESTS": "1"})
 check("iOS Simulator also_run_disabled_tests exits 0", rc == 0, out)
 check("iOS Simulator also_run_disabled_tests executes all 9 tests", executed == ALL_TESTS, f"got={sorted(executed)}")
 
 # 3. Swift module filter + negative exclusion
-rc, executed, out = run_xcodebuild({"TEST_RUNNER_GTEST_FILTER": "SampleiOSAppTests.*:-*Slow*"})
+rc, executed, out = run_xcodebuild("swift_module_negative_filter", {"TEST_RUNNER_GTEST_FILTER": "SampleiOSAppTests.*:-*Slow*"})
 expected_fast_swift = ENABLED_SWIFT - {"SampleiOSAppTests.SimulatorMathTests.testSlowMultiply"}
 check("iOS Simulator swift module + negative filter exits 0", rc == 0, out)
 check("iOS Simulator swift module + negative filter matches exact 3 tests", executed == expected_fast_swift, f"got={sorted(executed)}")
 
 # 4. Exact Swift throws & async throws filter
-rc, executed, out = run_xcodebuild({
+rc, executed, out = run_xcodebuild("swift_throws_async_filter", {
     "TEST_RUNNER_GTEST_FILTER": "SampleiOSAppTests.SimulatorMathTests.testThrowsExample:SampleiOSAppTests.SimulatorMathTests.testAsyncThrowsExample",
 })
 check("iOS Simulator swift throws & async throws exact filter exits 0", rc == 0, out)
@@ -160,7 +208,7 @@ check(
 )
 
 # 5. Objective-C exact filter
-rc, executed, out = run_xcodebuild({"TEST_RUNNER_GTEST_FILTER": "SimulatorObjCTests.testAlpha"})
+rc, executed, out = run_xcodebuild("objc_exact_filter", {"TEST_RUNNER_GTEST_FILTER": "SimulatorObjCTests.testAlpha"})
 check("iOS Simulator ObjC exact filter exits 0", rc == 0, out)
 check("iOS Simulator ObjC exact filter matches only testAlpha", executed == {"SimulatorObjCTests.testAlpha"}, f"got={sorted(executed)}")
 
@@ -168,7 +216,7 @@ check("iOS Simulator ObjC exact filter matches only testAlpha", executed == {"Si
 shards = []
 for idx in range(2):
     status_file = os.path.join(work_dir, f"ios_shard_{idx}.status")
-    rc, executed, out = run_xcodebuild({
+    rc, executed, out = run_xcodebuild(f"shard_{idx}_of_2", {
         "TEST_RUNNER_GTEST_TOTAL_SHARDS": "2",
         "TEST_RUNNER_GTEST_SHARD_INDEX": str(idx),
         "TEST_RUNNER_GTEST_SHARD_STATUS_FILE": status_file,
@@ -184,7 +232,7 @@ check("iOS Simulator 2-way shards are disjoint", len(shards[0] & shards[1]) == 0
 # 7. Combined filter + 2-way sharding
 swift_shards = []
 for idx in range(2):
-    rc, executed, out = run_xcodebuild({
+    rc, executed, out = run_xcodebuild(f"filter_shard_{idx}_of_2", {
         "TEST_RUNNER_GTEST_FILTER": "SampleiOSAppTests.*",
         "TEST_RUNNER_GTEST_TOTAL_SHARDS": "2",
         "TEST_RUNNER_GTEST_SHARD_INDEX": str(idx),
@@ -199,5 +247,6 @@ check(
     f"shards={swift_shards}",
 )
 
-print("All real xcodebuild + iOS Simulator E2E smoke tests passed!")
+total_elapsed = time.monotonic() - total_start
+print(f"All real xcodebuild + iOS Simulator E2E smoke tests passed in {total_elapsed:.1f}s!", flush=True)
 PYEOF
