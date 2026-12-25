@@ -64,11 +64,13 @@ fi
 
 echo "==> Running E2E discovery, filtering, Swift async/throws, DISABLED_, sharding & failure scenarios..."
 "${PYTHON_BIN}" - "${XCTEST_BIN}" "${BUNDLE_PATH}" << 'PYEOF'
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 xctest_bin = sys.argv[1]
 bundle_path = sys.argv[2]
@@ -104,7 +106,7 @@ SETUP_RE = re.compile(r"\[SETUP_SPY\]\s+(\S+)")
 def run_xctest(env_overrides=None, extra_args=None):
     env = {
         k: v for k, v in os.environ.items()
-        if not k.startswith("GTEST_")
+        if not k.startswith("GTEST_") and k != "XML_OUTPUT_FILE"
     }
     if env_overrides:
         env.update(env_overrides)
@@ -272,7 +274,258 @@ check("invalid shard index >= total fails fast", rc != 0 and "Invalid sharding" 
 rc, _, _, out = run_xctest({"GTEST_TOTAL_SHARDS": "2"})
 check("unset shard index fails fast", rc != 0 and "Invalid sharding" in out, out)
 
-print("All E2E XCTest discovery/filtering/sharding scenarios passed!")
+# 12. xUnit XML report (GTEST_OUTPUT=xml:<file>) with upstream DISABLED_ parity
+with tempfile.TemporaryDirectory() as tmpdir:
+    xml_path = os.path.join(tmpdir, "default_report.xml")
+    rc, executed, _, out = run_xctest({"GTEST_OUTPUT": f"xml:{xml_path}"})
+    check("XML report run exits 0", rc == 0, out)
+    check("XML report file created", os.path.exists(xml_path), out)
+
+    tree = ET.parse(xml_path)
+    root = tree.getroot()
+    check("XML root is <testsuites>", root.tag == "testsuites", ET.tostring(root, encoding="unicode"))
+    check("XML total tests == 12 (8 run + 4 suppressed DISABLED_)", root.attrib.get("tests") == "12", str(root.attrib))
+    check("XML failures == 0", root.attrib.get("failures") == "0", str(root.attrib))
+    check("XML disabled == 4", root.attrib.get("disabled") == "4", str(root.attrib))
+    check("XML skipped == 0", root.attrib.get("skipped") == "0", str(root.attrib))
+
+    xml_run = set()
+    xml_suppressed = set()
+    for suite in root.findall("testsuite"):
+        for tc in suite.findall("testcase"):
+            fq = f"{tc.attrib['classname']}.{tc.attrib['name']}"
+            if tc.attrib.get("status") == "run" and tc.attrib.get("result") == "completed":
+                xml_run.add(fq)
+            elif tc.attrib.get("status") == "notrun" and tc.attrib.get("result") == "suppressed":
+                xml_suppressed.add(fq)
+    check("XML run tests match exact 8 enabled tests", xml_run == ENABLED_ALL, f"got={sorted(xml_run)}")
+    check("XML suppressed tests match exact 4 DISABLED_ tests", xml_suppressed == DISABLED_ALL, f"got={sorted(xml_suppressed)}")
+
+    # 13. GoogleTest JSON report (GTEST_OUTPUT=json:<file>)
+    json_path = os.path.join(tmpdir, "default_report.json")
+    rc, _, _, out = run_xctest({"GTEST_OUTPUT": f"json:{json_path}"})
+    check("JSON report run exits 0", rc == 0, out)
+    check("JSON report file created", os.path.exists(json_path), out)
+    with open(json_path, "r", encoding="utf-8") as f:
+        jdata = json.load(f)
+    check("JSON total tests == 12", jdata.get("tests") == 12, str(jdata))
+    check("JSON disabled == 4", jdata.get("disabled") == 4, str(jdata))
+    check("JSON failures == 0", jdata.get("failures") == 0, str(jdata))
+    check("JSON time ends with 's'", str(jdata.get("time", "")).endswith("s"), str(jdata))
+    json_run = set()
+    json_suppressed = set()
+    for suite in jdata.get("testsuites", []):
+        for tc in suite.get("testsuite", []):
+            fq = f"{tc['classname']}.{tc['name']}"
+            if tc.get("status") == "RUN" and tc.get("result") == "COMPLETED":
+                json_run.add(fq)
+            elif tc.get("status") == "NOTRUN" and tc.get("result") == "SUPPRESSED":
+                json_suppressed.add(fq)
+    check("JSON run tests match exact 8 enabled tests", json_run == ENABLED_ALL, f"got={sorted(json_run)}")
+    check("JSON suppressed tests match exact 4 DISABLED_ tests", json_suppressed == DISABLED_ALL, f"got={sorted(json_suppressed)}")
+
+    # 14. Bazel XML_OUTPUT_FILE + GTEST_ALSO_RUN_DISABLED_TESTS=1
+    bazel_xml = os.path.join(tmpdir, "bazel.xml")
+    rc, _, _, out = run_xctest({
+        "XML_OUTPUT_FILE": bazel_xml,
+        "GTEST_ALSO_RUN_DISABLED_TESTS": "1",
+    })
+    check("Bazel XML_OUTPUT_FILE + also_run_disabled exits 0", rc == 0, out)
+    broot = ET.parse(bazel_xml).getroot()
+    check("Bazel XML tests == 12 and disabled == 4", broot.attrib.get("tests") == "12" and broot.attrib.get("disabled") == "4", str(broot.attrib))
+    brun = {
+        f"{tc.attrib['classname']}.{tc.attrib['name']}"
+        for s in broot.findall("testsuite")
+        for tc in s.findall("testcase")
+        if tc.attrib.get("status") == "run"
+    }
+    check("Bazel XML also_run_disabled runs all 12 tests", brun == ALL_TESTS, f"got={sorted(brun)}")
+
+    # 15. Real XCTIssue (assertionFailure + thrownError) in XML & JSON
+    fail_xml = os.path.join(tmpdir, "failures.xml")
+    rc, _, _, out = run_xctest({
+        "GTEST_FILTER": "SampleSwiftTests.SampleMathTests.*",
+        "GTEST_OUTPUT": f"xml:{fail_xml}",
+        "GX_TRIGGER_E2E_FAILURE": "1",
+        "GX_TRIGGER_E2E_THROW": "1",
+    })
+    check("controlled failure run exits non-zero", rc != 0, out)
+    check("failure XML created despite test failures", os.path.exists(fail_xml), out)
+    froot = ET.parse(fail_xml).getroot()
+    check("failure XML reports 2 failures", froot.attrib.get("failures") == "2", str(froot.attrib))
+    fail_types = {}
+    for s in froot.findall("testsuite"):
+        for tc in s.findall("testcase"):
+            f_elems = tc.findall("failure")
+            if f_elems:
+                fail_types[tc.attrib["name"]] = (
+                    f_elems[0].attrib.get("type"),
+                    f_elems[0].attrib.get("message", ""),
+                    f_elems[0].text or "",
+                )
+    check(
+        "testAdd recorded assertionFailure with file/line/message",
+        "testAdd" in fail_types
+        and fail_types["testAdd"][0] == "assertionFailure"
+        and "SampleSwiftTests.swift:" in fail_types["testAdd"][1]
+        and "Controlled E2E assertion failure" in fail_types["testAdd"][2],
+        str(fail_types),
+    )
+    check(
+        "testThrowsExample recorded thrownError with message",
+        "testThrowsExample" in fail_types
+        and fail_types["testThrowsExample"][0] == "thrownError"
+        and "Controlled Swift thrown error" in fail_types["testThrowsExample"][2],
+        str(fail_types),
+    )
+
+    fail_json = os.path.join(tmpdir, "failures.json")
+    rc, _, _, out = run_xctest({
+        "GTEST_FILTER": "SampleSwiftTests.SampleMathTests.*",
+        "GTEST_OUTPUT": f"json:{fail_json}",
+        "GX_TRIGGER_E2E_FAILURE": "1",
+        "GX_TRIGGER_E2E_THROW": "1",
+    })
+    check("controlled failure JSON run exits non-zero", rc != 0, out)
+    check("failure JSON created despite test failures", os.path.exists(fail_json), out)
+    with open(fail_json, "r", encoding="utf-8") as f:
+        fj = json.load(f)
+    check("failure JSON reports 2 failures", fj.get("failures") == 2, str(fj))
+    json_fail_types = {}
+    for s in fj.get("testsuites", []):
+        for tc in s.get("testsuite", []):
+            if tc.get("failures"):
+                json_fail_types[tc["name"]] = (
+                    tc["failures"][0].get("type"),
+                    tc["failures"][0].get("failure", ""),
+                )
+    check(
+        "failure JSON recorded assertionFailure and thrownError",
+        "testAdd" in json_fail_types
+        and json_fail_types["testAdd"][0] == "assertionFailure"
+        and "Controlled E2E assertion failure" in json_fail_types["testAdd"][1]
+        and "testThrowsExample" in json_fail_types
+        and json_fail_types["testThrowsExample"][0] == "thrownError"
+        and "Controlled Swift thrown error" in json_fail_types["testThrowsExample"][1],
+        str(json_fail_types),
+    )
+
+    # 15b. Real XCTExpectFailure is NOT recorded as a failure in XML
+    exp_xml = os.path.join(tmpdir, "expected_failure.xml")
+    rc, _, _, out = run_xctest({
+        "GTEST_FILTER": "SampleSwiftTests.SampleMathTests.testAdd",
+        "GTEST_OUTPUT": f"xml:{exp_xml}",
+        "GX_TRIGGER_E2E_EXPECTED_FAILURE": "1",
+    })
+    check("XCTExpectFailure run exits 0", rc == 0, out)
+    exproot = ET.parse(exp_xml).getroot()
+    check(
+        "XCTExpectFailure XML reports 1 test and 0 failures",
+        exproot.attrib.get("tests") == "1" and exproot.attrib.get("failures") == "0",
+        str(exproot.attrib),
+    )
+
+    # 15c. All-disabled filter run (0 runnable tests, 4 suppressed DISABLED_ tests)
+    all_disabled_xml = os.path.join(tmpdir, "all_disabled.xml")
+    rc, executed, _, out = run_xctest({
+        "GTEST_FILTER": "*DISABLED*",
+        "GTEST_OUTPUT": f"xml:{all_disabled_xml}",
+    })
+    check("all-disabled filter run exits 0", rc == 0, out)
+    check("all-disabled filter executes 0 tests", len(executed) == 0, f"got={sorted(executed)}")
+    adroot = ET.parse(all_disabled_xml).getroot()
+    check(
+        "all-disabled XML reports tests == 4, disabled == 4, failures == 0",
+        adroot.attrib.get("tests") == "4"
+        and adroot.attrib.get("disabled") == "4"
+        and adroot.attrib.get("failures") == "0",
+        str(adroot.attrib),
+    )
+
+    # 16. Real XCTSkip in XML & JSON
+    skip_xml = os.path.join(tmpdir, "skip.xml")
+    rc, _, _, out = run_xctest({
+        "GTEST_FILTER": "SampleSwiftTests.SampleMathTests.testThrowsExample",
+        "GTEST_OUTPUT": f"xml:{skip_xml}",
+        "GX_TRIGGER_E2E_SKIP": "1",
+    })
+    check("XCTSkip run exits 0", rc == 0, out)
+    sroot = ET.parse(skip_xml).getroot()
+    check("XCTSkip XML reports skipped == 1 and failures == 0", sroot.attrib.get("skipped") == "1" and sroot.attrib.get("failures") == "0", str(sroot.attrib))
+    skipped_tcs = [
+        tc for s in sroot.findall("testsuite") for tc in s.findall("testcase")
+        if tc.attrib.get("result") == "skipped" and tc.find("skipped") is not None
+    ]
+    check("XCTSkip XML emits <skipped> child on testThrowsExample", len(skipped_tcs) == 1 and skipped_tcs[0].attrib["name"] == "testThrowsExample", ET.tostring(sroot, encoding="unicode"))
+
+    skip_json = os.path.join(tmpdir, "skip.json")
+    rc, _, _, out = run_xctest({
+        "GTEST_FILTER": "SampleSwiftTests.SampleMathTests.testThrowsExample",
+        "GTEST_OUTPUT": f"json:{skip_json}",
+        "GX_TRIGGER_E2E_SKIP": "1",
+    })
+    check("XCTSkip JSON run exits 0", rc == 0, out)
+    with open(skip_json, "r", encoding="utf-8") as f:
+        sj = json.load(f)
+    stc = sj["testsuites"][0]["testsuite"][0]
+    check("XCTSkip JSON emits SKIPPED + skipped array", stc.get("result") == "SKIPPED" and len(stc.get("skipped", [])) == 1, str(stc))
+
+    # 17. Empty shard still emits valid tests=0 XML & JSON
+    empty_xml = os.path.join(tmpdir, "empty.xml")
+    rc, _, _, out = run_xctest({
+        "GTEST_TOTAL_SHARDS": "100",
+        "GTEST_SHARD_INDEX": "99",
+        "GTEST_OUTPUT": f"xml:{empty_xml}",
+    })
+    check("empty shard XML run exits 0", rc == 0, out)
+    check("empty shard XML created", os.path.exists(empty_xml), out)
+    eroot = ET.parse(empty_xml).getroot()
+    check("empty shard XML has tests == 0", eroot.attrib.get("tests") == "0", str(eroot.attrib))
+
+    # 18. Parallel 3-shard processes writing into a shared directory (race-free directory mode)
+    parallel_dir = os.path.join(tmpdir, "parallel_shards")
+    os.makedirs(parallel_dir, exist_ok=True)
+    base_env = {
+        k: v for k, v in os.environ.items()
+        if not k.startswith("GTEST_") and k != "XML_OUTPUT_FILE"
+    }
+    procs = []
+    for idx in range(3):
+        env_i = dict(base_env)
+        env_i["GTEST_TOTAL_SHARDS"] = "3"
+        env_i["GTEST_SHARD_INDEX"] = str(idx)
+        env_i["GTEST_OUTPUT"] = f"xml:{parallel_dir}/"
+        procs.append(subprocess.Popen([xctest_bin, bundle_path], env=env_i, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+    for idx, p in enumerate(procs):
+        p_out, p_err = p.communicate()
+        check(f"parallel shard {idx}/3 exits 0", p.returncode == 0, p_out + "\n" + p_err)
+
+    all_entries = sorted(os.listdir(parallel_dir))
+    xml_files = sorted(f for f in all_entries if f.endswith(".xml"))
+    check("parallel 3-shard directory mode produces 3 distinct XML files and zero temp files", len(xml_files) == 3 and len(all_entries) == 3, f"files={all_entries}")
+    par_run = []
+    par_suppressed = []
+    for fname in xml_files:
+        proot = ET.parse(os.path.join(parallel_dir, fname)).getroot()
+        for s in proot.findall("testsuite"):
+            for tc in s.findall("testcase"):
+                fq = f"{tc.attrib['classname']}.{tc.attrib['name']}"
+                if tc.attrib.get("status") == "run":
+                    par_run.append(fq)
+                elif tc.attrib.get("status") == "notrun" and tc.attrib.get("result") == "suppressed":
+                    par_suppressed.append(fq)
+    check(
+        "parallel 3-shard XML run union == exact 8 enabled tests (no duplicates)",
+        len(par_run) == len(ENABLED_ALL) and set(par_run) == ENABLED_ALL,
+        f"run={par_run}",
+    )
+    check(
+        "parallel 3-shard XML suppressed union == exact 4 DISABLED_ tests (no duplicates)",
+        len(par_suppressed) == len(DISABLED_ALL) and set(par_suppressed) == DISABLED_ALL,
+        f"suppressed={par_suppressed}",
+    )
+
+print("All E2E XCTest discovery/filtering/sharding/reporting scenarios passed!")
 PYEOF
 
 DEV_DIR="$(xcode-select -p)"
@@ -309,6 +562,7 @@ int main(int argc, const char *argv[]) {
               selected.description.UTF8String);
       return 1;
     }
+    [root runTest];
     return 0;
   }
 }
@@ -325,11 +579,23 @@ clang -fobjc-arc \
   -framework XCTest \
   -o "${WORK_DIR}/cli_flags_test"
 
+CLI_XML_OUT="${WORK_DIR}/cli_override_report.xml"
 env -u GTEST_TOTAL_SHARDS -u GTEST_SHARD_INDEX -u GTEST_SHARD_STATUS_FILE \
   GTEST_FILTER="EnvFilterThatMustBeOverridden.*" \
+  GTEST_OUTPUT="json:${WORK_DIR}/must_not_be_created.json" \
+  XML_OUTPUT_FILE="${WORK_DIR}/must_not_be_created.xml" \
   "${WORK_DIR}/cli_flags_test" \
-  --gtest_filter=CLIHarnessTests.testMatchedByLongCommandLineFilter
-echo "PASS: CLI --gtest_filter overrides GTEST_FILTER after +load and C++ static init!"
+  --gtest_filter=CLIHarnessTests.testMatchedByLongCommandLineFilter \
+  --gtest_output="xml:${CLI_XML_OUT}"
+if [[ ! -f "${CLI_XML_OUT}" ]]; then
+  echo "FAIL: CLI --gtest_output did not create ${CLI_XML_OUT}" >&2
+  exit 1
+fi
+if [[ -f "${WORK_DIR}/must_not_be_created.json" || -f "${WORK_DIR}/must_not_be_created.xml" ]]; then
+  echo "FAIL: CLI --gtest_output did not override GTEST_OUTPUT / XML_OUTPUT_FILE" >&2
+  exit 1
+fi
+echo "PASS: CLI --gtest_filter and --gtest_output override env vars after +load and C++ static init!"
 
 echo "==> Running Host GoogleTest coexistence test (independent gtest-all.cc + GTestXCTest)..."
 cat << 'EOF' > "${WORK_DIR}/coexist_main.mm"

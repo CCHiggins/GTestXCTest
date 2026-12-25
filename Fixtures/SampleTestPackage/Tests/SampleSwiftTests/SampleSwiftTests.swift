@@ -8,6 +8,16 @@ final class SampleMathTests: XCTestCase {
     }
 
     func testAdd() {
+        if ProcessInfo.processInfo.environment["GX_TRIGGER_E2E_EXPECTED_FAILURE"] == "1" {
+            XCTExpectFailure("Controlled E2E expected failure") {
+                XCTAssertEqual(1 + 1, 3)
+            }
+            return
+        }
+        if ProcessInfo.processInfo.environment["GX_TRIGGER_E2E_FAILURE"] == "1" {
+            XCTAssertEqual(1 + 1, 3, "Controlled E2E assertion failure")
+            return
+        }
         XCTAssertEqual(1 + 1, 2)
     }
 
@@ -16,6 +26,16 @@ final class SampleMathTests: XCTestCase {
     }
 
     func testThrowsExample() throws {
+        if ProcessInfo.processInfo.environment["GX_TRIGGER_E2E_SKIP"] == "1" {
+            throw XCTSkip("Controlled E2E skip")
+        }
+        if ProcessInfo.processInfo.environment["GX_TRIGGER_E2E_THROW"] == "1" {
+            throw NSError(
+                domain: "GXE2E",
+                code: 42,
+                userInfo: [NSLocalizedDescriptionKey: "Controlled Swift thrown error"]
+            )
+        }
         let compute: () throws -> Int = { 42 }
         XCTAssertEqual(try compute(), 42)
     }

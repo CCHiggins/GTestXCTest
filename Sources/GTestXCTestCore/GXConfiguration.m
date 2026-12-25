@@ -84,4 +84,49 @@
   });
 }
 
+#pragma mark - GXReportPolicy
+
+- (nullable NSString *)rawReportFormatString {
+  [self ensureBridgeInitialized];
+  char *fmt = gx_gtest_copy_output_format();
+  if (fmt == NULL) {
+    return nil;
+  }
+  NSString *result = @(fmt);
+  free(fmt);
+  return result.length > 0 ? result : nil;
+}
+
+- (GXReportFormat)reportFormat {
+  NSString *fmt = self.rawReportFormatString;
+  if ([fmt isEqualToString:@"xml"]) {
+    return GXReportFormatXML;
+  }
+  if ([fmt isEqualToString:@"json"]) {
+    return GXReportFormatJSON;
+  }
+  return GXReportFormatNone;
+}
+
+- (BOOL)reportOutputIsDirectory {
+  [self ensureBridgeInitialized];
+  bool isDir = false;
+  char *path = gx_gtest_copy_output_target_path(&isDir);
+  if (path != NULL) {
+    free(path);
+  }
+  return isDir ? YES : NO;
+}
+
+- (nullable NSString *)reportOutputPath {
+  [self ensureBridgeInitialized];
+  char *path = gx_gtest_copy_output_target_path(NULL);
+  if (path == NULL) {
+    return nil;
+  }
+  NSString *resolved = @(path);
+  free(path);
+  return resolved.length > 0 ? resolved : nil;
+}
+
 @end

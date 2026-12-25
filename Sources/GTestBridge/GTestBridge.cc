@@ -109,11 +109,22 @@ bool& IsInitialized() {
   return initialized;
 }
 
+std::string& InitialWorkingDir() {
+  static auto* dir = new std::string();
+  return *dir;
+}
+
+void CaptureInitialWorkingDirLocked() {
+  if (InitialWorkingDir().empty()) {
+    InitialWorkingDir() = ::testing::internal::FilePath::GetCurrentDir().string();
+  }
+}
+
 void ParseFilteredGTestArgsLocked(int argc, const char* const* argv) {
   std::vector<std::string> owned_args;
   owned_args.reserve(argc > 0 ? static_cast<size_t>(argc) : 1);
 
-  if (argc > 0 && argv != nullptr && argv[0] != nullptr) {
+  if (argc > 0 && argv != nullptr && argv[0] != nullptr && argv[0][0] != '\0') {
     owned_args.emplace_back(argv[0]);
   } else {
     owned_args.emplace_back("xctest");
@@ -126,6 +137,11 @@ void ParseFilteredGTestArgsLocked(int argc, const char* const* argv) {
       }
     }
   }
+
+  // Populate GoogleTest's g_argvs so GetCurrentExecutableName() reflects argv[0]
+  // when resolving directory-mode output filenames.
+  ::testing::internal::g_argvs = owned_args;
+  CaptureInitialWorkingDirLocked();
 
   std::vector<char*> mutable_argv;
   mutable_argv.reserve(owned_args.size() + 1);
@@ -148,6 +164,10 @@ void ResetFlagsFromEnvironmentLocked() {
   GTEST_FLAG_SET(
       also_run_disabled_tests,
       ::testing::internal::BoolFromGTestEnv("also_run_disabled_tests", false));
+  GTEST_FLAG_SET(
+      output,
+      ::testing::internal::StringFromGTestEnv(
+          "output", ::testing::internal::OutputFlagAlsoCheckEnvVar().c_str()));
   GTEST_FLAG_SET(
       shard_index,
       ::testing::internal::Int32FromEnvOrDie(::testing::kTestShardIndex, -1));
@@ -234,6 +254,112 @@ bool gx_gtest_should_run_on_shard(int32_t total_shards,
 void gx_gtest_write_shard_status_file_if_needed(void) {
   std::lock_guard<std::mutex> lock(BridgeMutex());
   ::testing::internal::WriteToShardStatusFileIfNeeded();
+}
+
+char* gx_gtest_copy_output_format(void) {
+  std::lock_guard<std::mutex> lock(BridgeMutex());
+  return strdup(::testing::internal::UnitTestOptions::GetOutputFormat().c_str());
+}
+
+char* gx_gtest_copy_output_spec(void) {
+  std::lock_guard<std::mutex> lock(BridgeMutex());
+  return strdup(GTEST_FLAG_GET(output).c_str());
+}
+
+char* gx_gtest_copy_output_target_path(bool* out_is_directory) {
+  std::lock_guard<std::mutex> lock(BridgeMutex());
+  if (out_is_directory != nullptr) {
+    *out_is_directory = false;
+  }
+
+  const std::string output_spec = GTEST_FLAG_GET(output);
+  const std::string format =
+      ::testing::internal::UnitTestOptions::GetOutputFormat();
+  if (output_spec.empty() || format.empty()) {
+    return strdup("");
+  }
+
+  CaptureInitialWorkingDirLocked();
+  const ::testing::internal::FilePath base_dir(
+      InitialWorkingDir().empty()
+          ? ::testing::internal::FilePath::GetCurrentDir().string()
+          : InitialWorkingDir());
+
+  const std::string::size_type colon_pos = output_spec.find(':');
+  if (colon_pos != std::string::npos) {
+    const std::string path_part = output_spec.substr(colon_pos + 1);
+    const bool is_dir = path_part.empty() || path_part.back() == '/';
+    if (is_dir) {
+      if (out_is_directory != nullptr) {
+        *out_is_directory = true;
+      }
+      ::testing::internal::FilePath dir_path(path_part);
+      if (dir_path.IsEmpty()) {
+        dir_path = base_dir;
+      } else if (!dir_path.IsAbsolutePath() && !base_dir.IsEmpty()) {
+        dir_path = ::testing::internal::FilePath::ConcatPaths(base_dir, dir_path);
+      }
+      const ::testing::internal::FilePath normalized =
+          dir_path.IsRootDirectory() ? dir_path
+                                     : dir_path.RemoveTrailingPathSeparator();
+      return strdup(normalized.string().c_str());
+    }
+  }
+
+  std::string resolved =
+      ::testing::internal::UnitTestOptions::GetAbsolutePathToOutputFile();
+  const ::testing::internal::FilePath resolved_path(resolved);
+  if (!resolved_path.IsAbsolutePath() && !base_dir.IsEmpty()) {
+    resolved =
+        ::testing::internal::FilePath::ConcatPaths(base_dir, resolved_path)
+            .string();
+  }
+  return strdup(resolved.c_str());
+}
+
+char* gx_gtest_copy_output_file_path(void) {
+  std::lock_guard<std::mutex> lock(BridgeMutex());
+  const std::string output_spec = GTEST_FLAG_GET(output);
+  const std::string format =
+      ::testing::internal::UnitTestOptions::GetOutputFormat();
+  if (output_spec.empty() || format.empty()) {
+    return strdup("");
+  }
+
+  CaptureInitialWorkingDirLocked();
+  const ::testing::internal::FilePath base_dir(
+      InitialWorkingDir().empty()
+          ? ::testing::internal::FilePath::GetCurrentDir().string()
+          : InitialWorkingDir());
+
+  const std::string::size_type colon_pos = output_spec.find(':');
+  if (colon_pos != std::string::npos) {
+    const std::string path_part = output_spec.substr(colon_pos + 1);
+    if (path_part.empty() || path_part.back() == '/') {
+      ::testing::internal::FilePath dir_path(path_part);
+      if (dir_path.IsEmpty()) {
+        dir_path = base_dir;
+      } else if (!dir_path.IsAbsolutePath() && !base_dir.IsEmpty()) {
+        dir_path = ::testing::internal::FilePath::ConcatPaths(base_dir, dir_path);
+      }
+      const std::string resolved =
+          ::testing::internal::FilePath::GenerateUniqueFileName(
+              dir_path, ::testing::internal::GetCurrentExecutableName(),
+              format.c_str())
+              .string();
+      return strdup(resolved.c_str());
+    }
+  }
+
+  std::string resolved =
+      ::testing::internal::UnitTestOptions::GetAbsolutePathToOutputFile();
+  const ::testing::internal::FilePath resolved_path(resolved);
+  if (!resolved_path.IsAbsolutePath() && !base_dir.IsEmpty()) {
+    resolved =
+        ::testing::internal::FilePath::ConcatPaths(base_dir, resolved_path)
+            .string();
+  }
+  return strdup(resolved.c_str());
 }
 
 }  // extern "C"

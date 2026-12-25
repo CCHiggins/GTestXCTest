@@ -9,6 +9,12 @@ NS_ASSUME_NONNULL_BEGIN
 // prelinking (ld -r) links GTestXCTest and GTestXCTestTests cleanly.
 #define GX_CORE_INTERNAL
 
+typedef NS_ENUM(NSInteger, GXReportFormat) {
+  GXReportFormatNone = 0,
+  GXReportFormatXML = 1,
+  GXReportFormatJSON = 2,
+};
+
 /// Protocol describing the filter, disabled-test, and sharding policy evaluated
 /// by GXSuiteTreeCache. Production uses GXBridgeFilterPolicy (backed by
 /// GTestBridge); unit tests can supply an isolated policy without touching
@@ -40,9 +46,25 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-/// Production GXFilterPolicy backed directly by GTestBridge (upstream GoogleTest).
+/// Protocol describing report output configuration evaluated lazily by
+/// GXTestObservationReporter.
+@protocol GXReportPolicy <NSObject>
+
+@property(nonatomic, readonly) GXReportFormat reportFormat;
+@property(nonatomic, readonly, copy, nullable) NSString *reportOutputPath;
+@property(nonatomic, readonly) BOOL reportOutputIsDirectory;
+@property(nonatomic, readonly, copy, nullable) NSString *rawReportFormatString;
+@property(nonatomic, readonly) BOOL verboseLoggingEnabled;
+
+- (BOOL)shouldShardWithTotalShards:(int32_t *)outTotalShards
+                        shardIndex:(int32_t *)outShardIndex;
+
+@end
+
+/// Production GXFilterPolicy and GXReportPolicy backed directly by GTestBridge
+/// (upstream GoogleTest).
 GX_CORE_INTERNAL
-@interface GXBridgeFilterPolicy : NSObject <GXFilterPolicy>
+@interface GXBridgeFilterPolicy : NSObject <GXFilterPolicy, GXReportPolicy>
 
 + (instancetype)sharedPolicy;
 

@@ -32,14 +32,38 @@ GX_CORE_INTERNAL
 GX_CORE_INTERNAL
 @interface GXRootEvaluationResult : NSObject
 @property(nonatomic, strong, readonly) NSMapTable<id, NSArray *> *filteredChildrenBySuite;
-- (instancetype)initWithFilteredChildrenBySuite:(NSMapTable<id, NSArray *> *)map;
+@property(nonatomic, copy, readonly) NSArray<GXParsedTestName *> *reportableSuppressedTests;
+- (instancetype)initWithFilteredChildrenBySuite:(NSMapTable<id, NSArray *> *)map
+                      reportableSuppressedTests:(NSArray<GXParsedTestName *> *)suppressedTests;
 @end
 
 @implementation GXRootEvaluationResult
-- (instancetype)initWithFilteredChildrenBySuite:(NSMapTable<id, NSArray *> *)map {
+- (instancetype)initWithFilteredChildrenBySuite:(NSMapTable<id, NSArray *> *)map
+                      reportableSuppressedTests:(NSArray<GXParsedTestName *> *)suppressedTests {
   self = [super init];
   if (self != nil) {
     _filteredChildrenBySuite = map;
+    _reportableSuppressedTests = [suppressedTests copy] ?: @[];
+  }
+  return self;
+}
+@end
+
+GX_CORE_INTERNAL
+@interface GXPrunedDisabledEntry : NSObject
+@property(nonatomic, strong, readonly) GXParsedTestName *parsedName;
+@property(nonatomic, copy, readonly, nullable) NSString *bundleName;
+- (instancetype)initWithParsedName:(GXParsedTestName *)parsedName
+                        bundleName:(nullable NSString *)bundleName;
+@end
+
+@implementation GXPrunedDisabledEntry
+- (instancetype)initWithParsedName:(GXParsedTestName *)parsedName
+                        bundleName:(nullable NSString *)bundleName {
+  self = [super init];
+  if (self != nil) {
+    _parsedName = parsedName;
+    _bundleName = [bundleName copy];
   }
   return self;
 }
@@ -51,6 +75,8 @@ GX_CORE_INTERNAL
 @property(nonatomic, strong, readonly) NSRecursiveLock *lock;
 @property(nonatomic, strong, readonly) NSMapTable<id, id> *parentByChild;
 @property(nonatomic, strong, readonly) NSMapTable<id, GXRootEvaluationResult *> *cacheByRootSuite;
+@property(nonatomic, strong, readonly) NSMutableArray<GXPrunedDisabledEntry *> *prunedUnattachedDisabledLeaves;
+@property(nonatomic, strong, readonly) NSMutableSet<NSString *> *prunedUnattachedDisabledKeys;
 @end
 
 @implementation GXSuiteTreeCache {
@@ -75,6 +101,8 @@ GX_CORE_INTERNAL
                                            valueOptions:weakPointerOpts];
     _cacheByRootSuite = [NSMapTable mapTableWithKeyOptions:weakPointerOpts
                                               valueOptions:NSPointerFunctionsStrongMemory];
+    _prunedUnattachedDisabledLeaves = [NSMutableArray array];
+    _prunedUnattachedDisabledKeys = [NSMutableSet set];
   }
   return self;
 }
@@ -221,6 +249,16 @@ GX_CORE_INTERNAL
   }
 }
 
+- (void)clearPrunedUnattachedDisabledLeaves {
+  [self.lock lock];
+  @try {
+    [self.prunedUnattachedDisabledLeaves removeAllObjects];
+    [self.prunedUnattachedDisabledKeys removeAllObjects];
+  } @finally {
+    [self.lock unlock];
+  }
+}
+
 - (void)invalidateAllCaches {
   [self.lock lock];
   @try {
@@ -228,6 +266,8 @@ GX_CORE_INTERNAL
       _invalidationCount += self.cacheByRootSuite.count;
       [self.cacheByRootSuite removeAllObjects];
     }
+    [self.prunedUnattachedDisabledLeaves removeAllObjects];
+    [self.prunedUnattachedDisabledKeys removeAllObjects];
   } @finally {
     [self.lock unlock];
   }
@@ -246,6 +286,44 @@ GX_CORE_INTERNAL
   }
 }
 
+- (BOOL)isStandardRootSuite:(id)rootSuite {
+  NSString *name = [self nameForTestObject:rootSuite];
+  if (name.length == 0) {
+    return NO;
+  }
+  return ([name isEqualToString:@"All tests"] ||
+          [name isEqualToString:@"Selected tests"] ||
+          [name isEqualToString:@"Multiple Selected Tests"] ||
+          [name hasSuffix:@".xctest"]);
+}
+
+- (nullable NSString *)bundleNameForLeafObject:(id)leafObject {
+  if (leafObject == nil) {
+    return nil;
+  }
+  NSBundle *bundle = [NSBundle bundleForClass:[leafObject class]];
+  NSString *last = bundle.bundleURL.lastPathComponent;
+  if (last.length > 0 && [last hasSuffix:@".xctest"]) {
+    return last;
+  }
+  return nil;
+}
+
+- (void)recordPrunedDisabledLeafLocked:(GXParsedTestName *)parsed
+                            leafObject:(id)leafObject {
+  NSString *bundleName = [self bundleNameForLeafObject:leafObject];
+  NSString *key = [NSString stringWithFormat:@"%@\x1F%@\x1F%@",
+                                             bundleName ?: @"",
+                                             parsed.suiteName,
+                                             parsed.testName];
+  if (![self.prunedUnattachedDisabledKeys containsObject:key]) {
+    [self.prunedUnattachedDisabledKeys addObject:key];
+    GXPrunedDisabledEntry *entry =
+        [[GXPrunedDisabledEntry alloc] initWithParsedName:parsed bundleName:bundleName];
+    [self.prunedUnattachedDisabledLeaves addObject:entry];
+  }
+}
+
 - (BOOL)isRootEligibleForGlobalSharding:(id)rootSuite rawChildren:(NSArray *)rawChildren {
   // Multi-level suites (containing at least one child XCTestSuite) represent
   // bundle/top-level suites rather than unattached leaf-only XCTestCaseSuites.
@@ -257,17 +335,7 @@ GX_CORE_INTERNAL
 
   // Also treat standard Apple XCTest top-level / bundle suite names as eligible
   // even when empty or containing direct leaf tests.
-  NSString *name = [self nameForTestObject:rootSuite];
-  if (name.length > 0) {
-    if ([name isEqualToString:@"All tests"] ||
-        [name isEqualToString:@"Selected tests"] ||
-        [name isEqualToString:@"Multiple Selected Tests"] ||
-        [name hasSuffix:@".xctest"]) {
-      return YES;
-    }
-  }
-
-  return NO;
+  return [self isStandardRootSuite:rootSuite];
 }
 
 - (BOOL)leafMatchesFilterAndDisabled:(GXParsedTestName *)parsed {
@@ -340,12 +408,60 @@ GX_CORE_INTERNAL
                    postOrderSuite:postOrderSuites
                       leafEntries:leafEntries];
 
-  // Filter + DISABLED_ pass.
-  NSMutableArray<GXLeafEntry *> *matchingEntries =
-      [NSMutableArray arrayWithCapacity:leafEntries.count];
+  // Filter pass: collect all leaves matching the active --gtest_filter (both
+  // runnable tests and suppressed DISABLED_ tests) so suppressed tests can be
+  // reported with exact upstream GoogleTest is_reportable() & shard semantics.
+  NSMutableArray<GXLeafEntry *> *filterMatchingEntries =
+      [NSMutableArray arrayWithCapacity:leafEntries.count + self.prunedUnattachedDisabledLeaves.count];
+  NSMutableSet<NSString *> *seenLeafKeys = [NSMutableSet setWithCapacity:leafEntries.count];
+
   for (GXLeafEntry *entry in leafEntries) {
-    if ([self leafMatchesFilterAndDisabled:entry.parsedName]) {
-      [matchingEntries addObject:entry];
+    NSString *key = [NSString stringWithFormat:@"%@\x1F%@",
+                                               entry.parsedName.suiteName,
+                                               entry.parsedName.testName];
+    [seenLeafKeys addObject:key];
+    if ([self.policy matchesTestWithSuiteName:entry.parsedName.suiteName
+                                     testName:entry.parsedName.testName]) {
+      [filterMatchingEntries addObject:entry];
+    }
+  }
+
+  // Merge any DISABLED_ leaves from all-disabled classes that Apple XCTest
+  // discarded before attaching to the bundle suite (because their pre-attachment
+  // -[XCTestSuite tests] returned @[]).
+  //
+  // Guard strictly:
+  // - Only when alsoRunDisabledTests is NO (never synthesize phantom runnable entries).
+  // - Only for standard XCTest root/bundle suites ("All tests", "Selected tests",
+  //   "Multiple Selected Tests", "*.xctest"), never arbitrary programmatic suites.
+  // - Scoped by .xctest bundle name when bundle suites are present in the tree.
+  if (!self.policy.alsoRunDisabledTests && [self isStandardRootSuite:rootSuite]) {
+    NSMutableSet<NSString *> *treeBundleNames = [NSMutableSet set];
+    for (id suiteObj in postOrderSuites) {
+      NSString *sName = [self nameForTestObject:suiteObj];
+      if (sName.length > 0 && [sName hasSuffix:@".xctest"]) {
+        [treeBundleNames addObject:sName];
+      }
+    }
+
+    NSUInteger syntheticIdx = leafEntries.count;
+    for (GXPrunedDisabledEntry *pruned in self.prunedUnattachedDisabledLeaves) {
+      if (treeBundleNames.count > 0 && pruned.bundleName.length > 0 &&
+          ![treeBundleNames containsObject:pruned.bundleName]) {
+        continue;
+      }
+      GXParsedTestName *parsed = pruned.parsedName;
+      NSString *key = [NSString stringWithFormat:@"%@\x1F%@", parsed.suiteName, parsed.testName];
+      if ([seenLeafKeys containsObject:key]) {
+        continue;
+      }
+      [seenLeafKeys addObject:key];
+      if ([self.policy matchesTestWithSuiteName:parsed.suiteName testName:parsed.testName]) {
+        GXLeafEntry *synthetic = [[GXLeafEntry alloc] initWithTestObject:[NSNull null]
+                                                              parsedName:parsed
+                                                          discoveryIndex:syntheticIdx++];
+        [filterMatchingEntries addObject:synthetic];
+      }
     }
   }
 
@@ -355,9 +471,8 @@ GX_CORE_INTERNAL
   [self.policy notifyShardProtocolAcknowledged];
 
   // Deterministic sort + global sharding pass.
-  NSHashTable *survivingLeaves = [NSHashTable hashTableWithOptions:opaquePointerOpts];
   if (shardingEnabled) {
-    [matchingEntries sortUsingComparator:^NSComparisonResult(GXLeafEntry *a, GXLeafEntry *b) {
+    [filterMatchingEntries sortUsingComparator:^NSComparisonResult(GXLeafEntry *a, GXLeafEntry *b) {
       NSComparisonResult suiteCmp =
           [a.parsedName.suiteName compare:b.parsedName.suiteName options:NSLiteralSearch];
       if (suiteCmp != NSOrderedSame) {
@@ -376,17 +491,31 @@ GX_CORE_INTERNAL
       }
       return NSOrderedSame;
     }];
+  }
 
-    for (NSUInteger i = 0; i < matchingEntries.count; i++) {
-      if ([self.policy shouldRunOnShardWithTotalShards:totalShards
-                                            shardIndex:shardIndex
-                                                testID:(int32_t)i]) {
-        [survivingLeaves addObject:matchingEntries[i].testObject];
+  // Match upstream UnitTestImpl::FilterTests (gtest.cc):
+  // - Runnable tests increment runnableIndex and run iff selected by shard.
+  // - Suppressed DISABLED_ tests check ShouldRunOnShard with the current
+  //   runnableIndex WITHOUT incrementing it, so runnable shard assignments are
+  //   unaffected and each suppressed test is reported by exactly one shard.
+  NSHashTable *survivingLeaves = [NSHashTable hashTableWithOptions:opaquePointerOpts];
+  NSMutableArray<GXParsedTestName *> *reportableSuppressed = [NSMutableArray array];
+  BOOL alsoRunDisabled = self.policy.alsoRunDisabledTests;
+  int32_t runnableCount = 0;
+
+  for (GXLeafEntry *entry in filterMatchingEntries) {
+    BOOL isSuppressed = entry.parsedName.isDisabled && !alsoRunDisabled;
+    BOOL inThisShard = !shardingEnabled ||
+                       [self.policy shouldRunOnShardWithTotalShards:totalShards
+                                                         shardIndex:shardIndex
+                                                             testID:runnableCount];
+    if (!isSuppressed) {
+      runnableCount++;
+      if (inThisShard) {
+        [survivingLeaves addObject:entry.testObject];
       }
-    }
-  } else {
-    for (GXLeafEntry *entry in matchingEntries) {
-      [survivingLeaves addObject:entry.testObject];
+    } else if (inThisShard) {
+      [reportableSuppressed addObject:entry.parsedName];
     }
   }
 
@@ -415,23 +544,41 @@ GX_CORE_INTERNAL
     [filteredChildrenBySuite setObject:[filtered copy] forKey:suite];
   }
 
+  // When an unattached non-standard leaf-only class suite evaluates to 0 runnable
+  // tests under non-sharded discovery, Apple XCTest discards the class suite before
+  // attaching it to the bundle suite. Record its disabled leaves here in the single
+  // evaluation pass (avoiding a redundant pre-pass) so the real root suite still
+  // reports them with upstream GoogleTest parity.
+  if (!alsoRunDisabled && survivingLeaves.count == 0 && leafEntries.count > 0 &&
+      ![self isRootEligibleForGlobalSharding:rootSuite
+                                 rawChildren:[rawChildrenByKey objectForKey:rootSuite] ?: @[]]) {
+    for (GXLeafEntry *entry in leafEntries) {
+      if (entry.parsedName.isDisabled) {
+        [self recordPrunedDisabledLeafLocked:entry.parsedName leafObject:entry.testObject];
+      }
+    }
+  }
+
   if (self.policy.verboseLoggingEnabled) {
     NSString *rootName = [self nameForTestObject:rootSuite] ?: @"<unnamed>";
     NSString *filterDesc = self.policy.filterDescription ?: @"*";
     fprintf(stderr,
-            "[GTestXCTest] Root '%s': discovered=%lu filtered=%lu selected=%lu "
+            "[GTestXCTest] Root '%s': discovered=%lu filtered=%d selected=%lu suppressed=%lu "
             "(filter='%s', shard=%d/%d, also_run_disabled=%d)\n",
             rootName.UTF8String,
             (unsigned long)leafEntries.count,
-            (unsigned long)matchingEntries.count,
+            runnableCount,
             (unsigned long)survivingLeaves.count,
+            (unsigned long)reportableSuppressed.count,
             filterDesc.UTF8String,
             shardingEnabled ? shardIndex : -1,
             shardingEnabled ? totalShards : -1,
-            self.policy.alsoRunDisabledTests ? 1 : 0);
+            alsoRunDisabled ? 1 : 0);
   }
 
-  return [[GXRootEvaluationResult alloc] initWithFilteredChildrenBySuite:filteredChildrenBySuite];
+  return [[GXRootEvaluationResult alloc]
+      initWithFilteredChildrenBySuite:filteredChildrenBySuite
+            reportableSuppressedTests:reportableSuppressed];
 }
 
 - (NSArray *)filteredTestsForSuite:(id)suite
@@ -460,18 +607,35 @@ GX_CORE_INTERNAL
     // -[XCTestCaseSuite tests] BEFORE -[bundleSuite addTest:classSuite].
     // When sharding is active on an unattached leaf-only suite, apply stateless
     // filtering + DISABLED_ only and defer global sharding until attached to root.
+    // If all leaves are suppressed DISABLED_, record them so the root evaluation
+    // still reports them after Apple XCTest discards the empty class suite.
     if (shardingEnabled && rootSuite == suite) {
       NSArray *rawChildren = rawTestsProvider(suite) ?: @[];
       if (![self isRootEligibleForGlobalSharding:rootSuite rawChildren:rawChildren]) {
         _preAttachmentFilterCount++;
-        NSMutableArray *filtered = [NSMutableArray arrayWithCapacity:rawChildren.count];
+        NSMutableArray *preFiltered = [NSMutableArray arrayWithCapacity:rawChildren.count];
+        NSMutableArray<GXLeafEntry *> *disabledInSuite = nil;
+
         for (id child in rawChildren) {
           GXParsedTestName *parsed = GXParseTestName(child);
           if ([self leafMatchesFilterAndDisabled:parsed]) {
-            [filtered addObject:child];
+            [preFiltered addObject:child];
+          } else if (parsed.isDisabled && !self.policy.alsoRunDisabledTests) {
+            if (disabledInSuite == nil) {
+              disabledInSuite = [NSMutableArray array];
+            }
+            [disabledInSuite addObject:[[GXLeafEntry alloc] initWithTestObject:child
+                                                                    parsedName:parsed
+                                                                discoveryIndex:0]];
           }
         }
-        return [filtered copy];
+
+        if (preFiltered.count == 0 && disabledInSuite.count > 0) {
+          for (GXLeafEntry *entry in disabledInSuite) {
+            [self recordPrunedDisabledLeafLocked:entry.parsedName leafObject:entry.testObject];
+          }
+        }
+        return [preFiltered copy];
       }
     }
 
@@ -488,6 +652,50 @@ GX_CORE_INTERNAL
 
     NSArray *result = [evaluated.filteredChildrenBySuite objectForKey:suite];
     return result ?: @[];
+  } @finally {
+    [self.lock unlock];
+  }
+}
+
+- (NSArray<GXParsedTestName *> *)reportableSuppressedTestsForSuite:(id)suite {
+  if (suite == nil) {
+    return @[];
+  }
+  [self.lock lock];
+  @try {
+    id rootSuite = [self rootSuiteForSuiteLocked:suite];
+    GXRootEvaluationResult *cached = [self.cacheByRootSuite objectForKey:rootSuite];
+    return cached ? cached.reportableSuppressedTests : @[];
+  } @finally {
+    [self.lock unlock];
+  }
+}
+
+- (NSArray<GXParsedTestName *> *)allReportableSuppressedTests {
+  [self.lock lock];
+  @try {
+    NSMutableArray<GXParsedTestName *> *results = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (id rootKey in self.cacheByRootSuite) {
+      GXRootEvaluationResult *cached = [self.cacheByRootSuite objectForKey:rootKey];
+      for (GXParsedTestName *parsed in cached.reportableSuppressedTests) {
+        NSString *dedupeKey =
+            [NSString stringWithFormat:@"%@\x1F%@", parsed.suiteName, parsed.testName];
+        if (![seen containsObject:dedupeKey]) {
+          [seen addObject:dedupeKey];
+          [results addObject:parsed];
+        }
+      }
+    }
+    [results sortUsingComparator:^NSComparisonResult(GXParsedTestName *a, GXParsedTestName *b) {
+      NSComparisonResult suiteCmp =
+          [a.suiteName compare:b.suiteName options:NSLiteralSearch];
+      if (suiteCmp != NSOrderedSame) {
+        return suiteCmp;
+      }
+      return [a.testName compare:b.testName options:NSLiteralSearch];
+    }];
+    return [results copy];
   } @finally {
     [self.lock unlock];
   }

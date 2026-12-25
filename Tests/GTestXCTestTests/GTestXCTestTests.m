@@ -182,6 +182,8 @@
 - (void)clearGTestEnvironment {
   unsetenv("GTEST_FILTER");
   unsetenv("GTEST_ALSO_RUN_DISABLED_TESTS");
+  unsetenv("GTEST_OUTPUT");
+  unsetenv("XML_OUTPUT_FILE");
   unsetenv("GTEST_TOTAL_SHARDS");
   unsetenv("GTEST_SHARD_INDEX");
   unsetenv("GTEST_SHARD_STATUS_FILE");
@@ -750,6 +752,7 @@
   XCTAssertTrue(GXIsXCTestSuiteFilterInstalled());
   GXSuiteTreeCache *shared = GXSharedSuiteTreeCache();
   XCTAssertNotNil(shared);
+  XCTAssertNotNil(GXSharedTestObservationReporter());
 
   setenv("GTEST_FILTER", "GTestXCTestTests.testSwizzler*", 1);
   const char *argv[] = {"xctest", NULL};

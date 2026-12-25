@@ -97,11 +97,13 @@ xcrun simctl bootstatus "${SIM_UDID}" -b
 
 echo "==> Running real xcodebuild test-without-building scenarios using $(basename "${XCTESTRUN_PATH}")..."
 "${PYTHON_BIN}" - "${XCTESTRUN_PATH}" "${DESTINATION}" "${WORK_DIR}" << 'PYEOF'
+import json
 import os
 import re
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 xctestrun_path, destination, work_dir = sys.argv[1:4]
 
@@ -142,7 +144,9 @@ def normalize_test_name(cls, method):
 def run_xcodebuild(label, env_overrides=None):
     env = {
         k: v for k, v in os.environ.items()
-        if not k.startswith("GTEST_") and not k.startswith("TEST_RUNNER_GTEST_")
+        if not k.startswith("GTEST_")
+        and not k.startswith("TEST_RUNNER_GTEST_")
+        and k not in ("XML_OUTPUT_FILE", "TEST_RUNNER_XML_OUTPUT_FILE")
     }
     if env_overrides:
         env.update(env_overrides)
@@ -245,6 +249,51 @@ check(
     "iOS Simulator filter+shard union equals all 4 enabled Swift tests with zero overlap",
     (swift_shards[0] | swift_shards[1]) == ENABLED_SWIFT and len(swift_shards[0] & swift_shards[1]) == 0,
     f"shards={swift_shards}",
+)
+
+# 8. iOS Simulator Bazel XML_OUTPUT_FILE report
+ios_xml_path = os.path.join(work_dir, "ios_bazel_report.xml")
+rc, executed, out = run_xcodebuild("xml_output_file", {
+    "TEST_RUNNER_XML_OUTPUT_FILE": ios_xml_path,
+})
+check("iOS Simulator XML_OUTPUT_FILE run exits 0", rc == 0, out)
+check("iOS Simulator XML_OUTPUT_FILE report created", os.path.exists(ios_xml_path), out)
+ios_xml_root = ET.parse(ios_xml_path).getroot()
+check(
+    "iOS Simulator XML report counts match (9 tests: 6 run + 3 suppressed DISABLED_, 0 failures)",
+    ios_xml_root.attrib.get("tests") == "9"
+    and ios_xml_root.attrib.get("disabled") == "3"
+    and ios_xml_root.attrib.get("failures") == "0",
+    str(ios_xml_root.attrib),
+)
+ios_xml_run = set()
+ios_xml_suppressed = set()
+for s in ios_xml_root.findall("testsuite"):
+    for tc in s.findall("testcase"):
+        fq = f"{tc.attrib['classname']}.{tc.attrib['name']}"
+        if tc.attrib.get("status") == "run":
+            ios_xml_run.add(fq)
+        elif tc.attrib.get("status") == "notrun" and tc.attrib.get("result") == "suppressed":
+            ios_xml_suppressed.add(fq)
+check("iOS Simulator XML run tests match exact 6 enabled tests", ios_xml_run == ENABLED_ALL, f"got={sorted(ios_xml_run)}")
+check("iOS Simulator XML suppressed tests match exact 3 DISABLED_ tests", ios_xml_suppressed == DISABLED_ALL, f"got={sorted(ios_xml_suppressed)}")
+
+# 9. iOS Simulator JSON directory-mode report
+ios_json_dir = os.path.join(work_dir, "ios_json_reports")
+os.makedirs(ios_json_dir, exist_ok=True)
+rc, executed, out = run_xcodebuild("json_directory_mode", {
+    "TEST_RUNNER_GTEST_OUTPUT": f"json:{ios_json_dir}/",
+})
+check("iOS Simulator JSON directory-mode run exits 0", rc == 0, out)
+ios_dir_entries = os.listdir(ios_json_dir)
+json_files = [f for f in ios_dir_entries if f.endswith(".json")]
+check("iOS Simulator JSON directory-mode created 1 .json file and zero temp files", len(json_files) == 1 and len(ios_dir_entries) == 1, f"files={ios_dir_entries}")
+with open(os.path.join(ios_json_dir, json_files[0]), "r", encoding="utf-8") as f:
+    ios_json = json.load(f)
+check(
+    "iOS Simulator JSON report counts match (9 tests, 3 disabled, 0 failures)",
+    ios_json.get("tests") == 9 and ios_json.get("disabled") == 3 and ios_json.get("failures") == 0,
+    str(ios_json),
 )
 
 total_elapsed = time.monotonic() - total_start

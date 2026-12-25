@@ -3,6 +3,7 @@
 
 #import <Foundation/Foundation.h>
 #import "GXConfiguration.h"
+#import "GXTestNameParser.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -44,6 +45,18 @@ GX_CORE_INTERNAL
 /// the given suite, computing and caching the entire root tree in a single pass.
 - (NSArray *)filteredTestsForSuite:(id)suite
                   rawTestsProvider:(GXRawTestsProvider)rawTestsProvider;
+
+/// Returns the suppressed DISABLED_ tests that matched the active filter and
+/// shard for the cached root suite of `suite` (empty if none or uncached).
+- (NSArray<GXParsedTestName *> *)reportableSuppressedTestsForSuite:(id)suite;
+
+/// Returns all suppressed DISABLED_ tests across currently cached root suites
+/// (deduplicated and sorted deterministically by suiteName, testName).
+- (NSArray<GXParsedTestName *> *)allReportableSuppressedTests;
+
+/// Clears recorded unattached all-disabled leaves (called on bundle finish so
+/// completed bundles do not leak suppressed tests into subsequent runs).
+- (void)clearPrunedUnattachedDisabledLeaves;
 
 /// Clears all cached evaluation results (retaining recorded parent links).
 - (void)invalidateAllCaches;
