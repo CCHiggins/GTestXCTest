@@ -60,6 +60,31 @@ GX_BRIDGE_INTERNAL bool gx_gtest_should_run_on_shard(int32_t total_shards,
 /// Creates/overwrites the file at GTEST_SHARD_STATUS_FILE when set.
 GX_BRIDGE_INTERNAL void gx_gtest_write_shard_status_file_if_needed(void);
 
+/// Returns a newly heap-allocated copy (via strdup) of the active GoogleTest
+/// output format ("xml", "json", or "") via UnitTestOptions::GetOutputFormat().
+/// Caller owns the returned pointer and must release it with free().
+GX_BRIDGE_INTERNAL char *gx_gtest_copy_output_format(void);
+
+/// Returns a newly heap-allocated copy (via strdup) of the raw configured
+/// GoogleTest output flag (e.g. "xml:/tmp/reports/", "json:/tmp/out.json",
+/// or ""). Caller owns the returned pointer and must release it with free().
+GX_BRIDGE_INTERNAL char *gx_gtest_copy_output_spec(void);
+
+/// Returns a newly heap-allocated copy (via strdup) of the resolved absolute
+/// output file path via UnitTestOptions::GetAbsolutePathToOutputFile(), or ""
+/// when no output format is configured. Caller owns the returned pointer and
+/// must release it with free().
+GX_BRIDGE_INTERNAL char *gx_gtest_copy_output_file_path(void);
+
+/// Returns a newly heap-allocated copy (via strdup) of the resolved absolute
+/// output target path without probing the filesystem in directory mode.
+/// When the configured output spec denotes a directory (e.g. "xml:/tmp/dir/"
+/// or "xml:"), sets *out_is_directory to true and returns the resolved
+/// directory path; otherwise sets *out_is_directory to false and returns the
+/// resolved file path (or "" when no output format is configured).
+/// Caller owns the returned pointer and must release it with free().
+GX_BRIDGE_INTERNAL char *gx_gtest_copy_output_target_path(bool *out_is_directory);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif

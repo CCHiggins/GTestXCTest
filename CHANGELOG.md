@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **xUnit XML & GoogleTest JSON report generation**: Installs a runtime-only `XCTestObservation` reporter alongside `XCTestSuite` swizzling (zero compile-time `XCTest.framework` dependency) controlled by `--gtest_output=xml[:PATH]`, `--gtest_output=json[:PATH]`, `GTEST_OUTPUT`, and Bazel's `XML_OUTPUT_FILE` (delegating flag/env precedence to `GTestBridge`).
+- **Upstream GoogleTest `DISABLED_` & `XCTIssue` reporting fidelity**: Includes filter-matching, shard-assigned suppressed `DISABLED_` tests (`status="notrun" result="suppressed"` in XML, `"NOTRUN"`/`"SUPPRESSED"` in JSON), populates failure `type` from `XCTIssueType` (ignoring non-failing warning-severity issues and `XCTExpectFailure`), captures `XCTSkip` via `testRun.hasBeenSkipped`, records suite `+setUp`/`+tearDown` failures, and emits valid empty reports on 0-test shards.
+- **Race-free atomic report publishing**: Uses atomic temp-file `rename()` for explicit file paths and POSIX `mkstemp` → `link()` (`EEXIST` retry) → `unlink()` with shard/PID-qualified filenames in directory mode (`xml:/dir/`, `json:/dir/`) so parallel shards and concurrent test runners never clobber reports.
+
 ## [0.1.1] - 2026-12-24
 
 ### Fixed

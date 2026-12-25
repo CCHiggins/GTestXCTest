@@ -3,6 +3,7 @@
 
 #import <Foundation/Foundation.h>
 #import "GXSuiteTreeCache.h"
+#import "GXTestObservationReporter.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -10,9 +11,10 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 
-/// Installs method swizzling on XCTestSuite (-addTest: and -tests) using the
-/// Objective-C runtime. Safe and idempotent; becomes a no-op if XCTestSuite is
-/// not loaded in the current process.
+/// Installs method swizzling on XCTestSuite (-addTest: and -tests) and registers
+/// the XCTestObservation reporter using the Objective-C runtime. Safe and
+/// idempotent; retries automatically via NSBundleDidLoadNotification if XCTest
+/// is not yet loaded in the current process.
 FOUNDATION_EXPORT void GXInstallXCTestSuiteFilter(void);
 
 /// Returns YES if XCTestSuite swizzling has been installed in this process.
@@ -21,6 +23,10 @@ GX_CORE_INTERNAL BOOL GXIsXCTestSuiteFilterInstalled(void);
 /// Returns the process-wide GXSuiteTreeCache used by the installed swizzler
 /// (nil until GXInstallXCTestSuiteFilter() has successfully installed hooks).
 GX_CORE_INTERNAL GXSuiteTreeCache * _Nullable GXSharedSuiteTreeCache(void);
+
+/// Returns the process-wide GXTestObservationReporter registered with
+/// XCTestObservationCenter (nil until installation succeeds).
+GX_CORE_INTERNAL GXTestObservationReporter * _Nullable GXSharedTestObservationReporter(void);
 
 #ifdef __cplusplus
 }

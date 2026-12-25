@@ -1,8 +1,8 @@
 # GTestXCTest
 
-GoogleTest-style test filtering, `DISABLED_` test handling, and deterministic test sharding for Apple `XCTest`-based test targets (both Swift and Objective-C), packaged as a Swift Package Manager (SPM) library.
+GoogleTest-style test filtering, `DISABLED_` test handling, deterministic test sharding, and xUnit XML / GoogleTest JSON report generation for Apple `XCTest`-based test targets (both Swift and Objective-C), packaged as a Swift Package Manager (SPM) library.
 
-`GTestXCTest` swizzles `XCTestSuite` (`-addTest:` and `-tests`) at runtime so Xcode, `xcodebuild`, and `swift test` only discover and run the tests matching your GoogleTest filter and shard assignment. Under the hood, it delegates filtering and sharding directly to a pinned upstream snapshot of [GoogleTest](https://github.com/google/googletest) compiled with hidden symbol visibility so it stays up to date, works with Swift Package Registry / source archives, and never collides with a host project's own GoogleTest dependency.
+`GTestXCTest` swizzles `XCTestSuite` (`-addTest:` and `-tests`) and installs a runtime-only `XCTestObservation` observer so Xcode, `xcodebuild`, and `swift test` only discover and run the tests matching your GoogleTest filter and shard assignment—and optionally emit GoogleTest-compatible XML or JSON test reports. Under the hood, it delegates filtering, sharding, and output configuration directly to a pinned upstream snapshot of [GoogleTest](https://github.com/google/googletest) compiled with hidden symbol visibility so it stays up to date, works with Swift Package Registry / source archives, and never collides with a host project's own GoogleTest dependency.
 
 ## Features
 
@@ -13,6 +13,7 @@ GoogleTest-style test filtering, `DISABLED_` test handling, and deterministic te
 - **Deterministic sharding**: Sorts surviving tests lexicographically before assigning sequential shard indices so parallel CI shards always produce mutually disjoint, complete partitions.
 - **Empty-suite pruning**: Prunes class suites with zero selected tests so XCTest does not run `+setUp` / `+tearDown` on skipped classes.
 - **`DISABLED_` test support**: Excludes `DISABLED_` classes (including Swift module-prefixed `MyModule.DISABLED_FooTests`) and `testDISABLED_` / `DISABLED_` methods by default without consuming shard slots; re-enable with `GTEST_ALSO_RUN_DISABLED_TESTS=1` or `--gtest_also_run_disabled_tests`.
+- **xUnit XML & GoogleTest JSON reports**: Captures test lifecycle events (`XCTIssue` failures with `XCTIssueType`, `XCTSkip`, `XCTExpectFailure`, suite `+setUp`/`+tearDown` failures, empty shards, and suppressed `DISABLED_` tests matching upstream GoogleTest `is_reportable()`) via `GTEST_OUTPUT`, `--gtest_output`, or Bazel's `XML_OUTPUT_FILE`, with race-free atomic directory-mode file publishing for parallel runners.
 - **Safe symbol isolation**: Builds as a `type: .dynamic` library with zero `.unsafeFlags` and zero exported `testing::*` symbols, so consumers can safely link another version of GoogleTest in the same test bundle.
 
 ## Installation
@@ -78,11 +79,15 @@ Set `GTEST_ALSO_RUN_DISABLED_TESTS=1` (or pass `--gtest_also_run_disabled_tests`
 | `GTEST_TOTAL_SHARDS` / `--gtest_total_shards=<N>` | Total number of parallel shards (`>= 1`). |
 | `GTEST_SHARD_INDEX` / `--gtest_shard_index=<I>` | Zero-based shard index (`0 <= I < N`). |
 | `GTEST_SHARD_STATUS_FILE` | File path created/touched to acknowledge GoogleTest sharding protocol support. |
-| `GTEST_XCTEST_VERBOSE=1` | Prints root suite discovery, filter, and shard counts to `stderr`. |
+| `GTEST_OUTPUT` / `--gtest_output=<fmt>[:<path>]` | Generate GoogleTest-compatible `xml` or `json` reports (e.g. `xml:/tmp/report.xml`, `json:/tmp/report.json`, or trailing `/` directory `xml:/tmp/reports/` for race-free parallel output). |
+| `XML_OUTPUT_FILE` | Bazel/CI convention for writing an xUnit XML report (overridden by `GTEST_OUTPUT` / `--gtest_output`). |
+| `GTEST_XCTEST_VERBOSE=1` | Prints root suite discovery, filter, shard, and report diagnostics to `stderr`. |
 
 > **CLI flags vs. env vars**: Standalone `xctest` / `swift test` rejects unrecognized command-line arguments, so use `GTEST_*` environment variables when running from the terminal. In Xcode Scheme **Launch Arguments** (app-hosted tests), `--gtest_*` flags are also parsed from `NSProcessInfo.processInfo.arguments` and override environment variables.
 
 > **Invalid sharding env vars**: Matching upstream GoogleTest, non-integer `GTEST_TOTAL_SHARDS` / `GTEST_SHARD_INDEX` values fail fast via `exit(EXIT_FAILURE)` during GoogleTest static initialization, and inconsistent ranges (e.g., `GTEST_SHARD_INDEX >= GTEST_TOTAL_SHARDS`) fail fast on evaluation.
+
+> **Multi-bundle & parallel report output**: Explicit file paths (e.g. `GTEST_OUTPUT=xml:/tmp/report.xml`) atomically replace the target file per bundle run. When running multiple `.xctest` bundles in one process, parallel shards, or `xcodebuild -parallel-testing-enabled YES`, pass a directory with a trailing slash (e.g. `GTEST_OUTPUT=xml:/tmp/reports/` or `json:/tmp/reports/`) so each bundle/worker publishes a unique, race-free report file.
 
 ### Examples
 
@@ -92,8 +97,11 @@ Set `GTEST_ALSO_RUN_DISABLED_TESTS=1` (or pass `--gtest_also_run_disabled_tests`
 # Filter to a Swift module, excluding slow tests
 GTEST_FILTER="MyModule.*:-*Slow*" swift test
 
-# Run shard 0 of 4
-GTEST_TOTAL_SHARDS=4 GTEST_SHARD_INDEX=0 swift test
+# Run shard 0 of 4 and write a race-free xUnit XML report into /tmp/reports/
+GTEST_TOTAL_SHARDS=4 GTEST_SHARD_INDEX=0 GTEST_OUTPUT="xml:/tmp/reports/" swift test
+
+# Write a GoogleTest JSON report
+GTEST_OUTPUT="json:/tmp/report.json" swift test
 ```
 
 #### `xcodebuild test` (macOS & iOS Simulator)
@@ -105,6 +113,7 @@ TEST_RUNNER_GTEST_FILTER="MyModule.*:-*Slow*" \
 TEST_RUNNER_GTEST_TOTAL_SHARDS=4 \
 TEST_RUNNER_GTEST_SHARD_INDEX=0 \
 TEST_RUNNER_GTEST_SHARD_STATUS_FILE="/tmp/shard_0.status" \
+TEST_RUNNER_XML_OUTPUT_FILE="/tmp/shard_0.xml" \
 xcodebuild test -scheme MyApp -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 

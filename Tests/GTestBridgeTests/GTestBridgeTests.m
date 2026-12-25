@@ -11,6 +11,8 @@
 - (void)clearGTestEnvironment {
   unsetenv("GTEST_FILTER");
   unsetenv("GTEST_ALSO_RUN_DISABLED_TESTS");
+  unsetenv("GTEST_OUTPUT");
+  unsetenv("XML_OUTPUT_FILE");
   unsetenv("GTEST_TOTAL_SHARDS");
   unsetenv("GTEST_SHARD_INDEX");
   unsetenv("GTEST_SHARD_STATUS_FILE");
@@ -18,6 +20,36 @@
 
 - (NSString *)currentFilterString {
   char *copy = gx_gtest_copy_current_filter();
+  if (copy == NULL) {
+    return @"";
+  }
+  NSString *result = @(copy);
+  free(copy);
+  return result;
+}
+
+- (NSString *)currentOutputFormatString {
+  char *copy = gx_gtest_copy_output_format();
+  if (copy == NULL) {
+    return @"";
+  }
+  NSString *result = @(copy);
+  free(copy);
+  return result;
+}
+
+- (NSString *)currentOutputSpecString {
+  char *copy = gx_gtest_copy_output_spec();
+  if (copy == NULL) {
+    return @"";
+  }
+  NSString *result = @(copy);
+  free(copy);
+  return result;
+}
+
+- (NSString *)currentOutputFilePathString {
+  char *copy = gx_gtest_copy_output_file_path();
   if (copy == NULL) {
     return @"";
   }
@@ -275,6 +307,144 @@
 
   XCTAssertTrue([fm fileExistsAtPath:statusPath]);
   [fm removeItemAtPath:statusPath error:nil];
+}
+
+#pragma mark - Output Configuration (XML & JSON)
+
+- (void)testOutputDisabledByDefault {
+  XCTAssertEqualObjects([self currentOutputFormatString], @"");
+  XCTAssertEqualObjects([self currentOutputSpecString], @"");
+  XCTAssertEqualObjects([self currentOutputFilePathString], @"");
+}
+
+- (void)testOutputFromGTEST_OUTPUTEnvironmentVariable {
+  setenv("GTEST_OUTPUT", "xml:/tmp/gx_unit_report.xml", 1);
+  const char *argv[] = {"xctest", NULL};
+  gx_gtest_reinit_for_testing(1, argv);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"xml");
+  XCTAssertEqualObjects([self currentOutputSpecString], @"xml:/tmp/gx_unit_report.xml");
+  XCTAssertEqualObjects([self currentOutputFilePathString], @"/tmp/gx_unit_report.xml");
+
+  setenv("GTEST_OUTPUT", "json:/tmp/gx_unit_report.json", 1);
+  gx_gtest_reinit_for_testing(1, argv);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"json");
+  XCTAssertEqualObjects([self currentOutputSpecString], @"json:/tmp/gx_unit_report.json");
+  XCTAssertEqualObjects([self currentOutputFilePathString], @"/tmp/gx_unit_report.json");
+}
+
+- (void)testOutputDefaultFilenamesAndRelativePathsResolveToAbsolute {
+  setenv("GTEST_OUTPUT", "xml", 1);
+  const char *argv[] = {"/usr/bin/MyRunner", NULL};
+  gx_gtest_reinit_for_testing(1, argv);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"xml");
+  NSString *defaultXML = [self currentOutputFilePathString];
+  XCTAssertTrue([defaultXML hasPrefix:@"/"]);
+  XCTAssertTrue([defaultXML hasSuffix:@"/test_detail.xml"]);
+
+  setenv("GTEST_OUTPUT", "json", 1);
+  gx_gtest_reinit_for_testing(1, argv);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"json");
+  NSString *defaultJSON = [self currentOutputFilePathString];
+  XCTAssertTrue([defaultJSON hasPrefix:@"/"]);
+  XCTAssertTrue([defaultJSON hasSuffix:@"/test_detail.json"]);
+
+  setenv("GTEST_OUTPUT", "xml:subdir/custom.xml", 1);
+  gx_gtest_reinit_for_testing(1, argv);
+
+  NSString *relPath = [self currentOutputFilePathString];
+  XCTAssertTrue([relPath hasPrefix:@"/"]);
+  XCTAssertTrue([relPath hasSuffix:@"/subdir/custom.xml"]);
+}
+
+- (void)testOutputDirectorySpecAndEmptyAfterColon {
+  const char *argv[] = {"/path/to/SampleRunner", NULL};
+  setenv("GTEST_OUTPUT", "xml:/tmp/gx_reports_dir/", 1);
+  gx_gtest_reinit_for_testing(1, argv);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"xml");
+  XCTAssertEqualObjects([self currentOutputSpecString], @"xml:/tmp/gx_reports_dir/");
+  NSString *dirResolved = [self currentOutputFilePathString];
+  XCTAssertTrue([dirResolved hasPrefix:@"/tmp/gx_reports_dir/SampleRunner"]);
+  XCTAssertTrue([dirResolved hasSuffix:@".xml"]);
+
+  setenv("GTEST_OUTPUT", "json:", 1);
+  gx_gtest_reinit_for_testing(1, argv);
+  XCTAssertEqualObjects([self currentOutputFormatString], @"json");
+  NSString *emptyColonResolved = [self currentOutputFilePathString];
+  XCTAssertTrue([emptyColonResolved hasPrefix:@"/"]);
+  XCTAssertTrue([emptyColonResolved hasSuffix:@".json"]);
+}
+
+- (void)testOutputFromXML_OUTPUT_FILEBazelEnvVar {
+  setenv("XML_OUTPUT_FILE", "/tmp/bazel_test.xml", 1);
+  const char *argv[] = {"xctest", NULL};
+  gx_gtest_reinit_for_testing(1, argv);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"xml");
+  XCTAssertEqualObjects([self currentOutputSpecString], @"xml:/tmp/bazel_test.xml");
+  XCTAssertEqualObjects([self currentOutputFilePathString], @"/tmp/bazel_test.xml");
+}
+
+- (void)testOutputPrecedenceCLIOverGTEST_OUTPUTOverXML_OUTPUT_FILE {
+  setenv("XML_OUTPUT_FILE", "/tmp/from_bazel.xml", 1);
+  setenv("GTEST_OUTPUT", "json:/tmp/from_env.json", 1);
+  const char *argvEnvOnly[] = {"xctest", NULL};
+  gx_gtest_reinit_for_testing(1, argvEnvOnly);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"json");
+  XCTAssertEqualObjects([self currentOutputFilePathString], @"/tmp/from_env.json");
+
+  const char *argvCLI[] = {"xctest", "--gtest_output=xml:/tmp/from_cli.xml", NULL};
+  gx_gtest_reinit_for_testing(2, argvCLI);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"xml");
+  XCTAssertEqualObjects([self currentOutputFilePathString], @"/tmp/from_cli.xml");
+}
+
+- (void)testOutputEmptyFormatEmptyArgv0AndTargetPathWithoutStat {
+  // Empty format before colon (":foo.xml") must report empty format and empty path.
+  setenv("GTEST_OUTPUT", ":foo.xml", 1);
+  const char *argv[] = {"xctest", NULL};
+  gx_gtest_reinit_for_testing(1, argv);
+
+  XCTAssertEqualObjects([self currentOutputFormatString], @"");
+  XCTAssertEqualObjects([self currentOutputFilePathString], @"");
+  bool isDir = true;
+  char *target = gx_gtest_copy_output_target_path(&isDir);
+  XCTAssertTrue(target != NULL);
+  XCTAssertEqualObjects(@(target), @"");
+  XCTAssertFalse(isDir);
+  free(target);
+
+  // Empty argv[0] falls back cleanly to "xctest" rather than producing ".xml".
+  setenv("GTEST_OUTPUT", "xml:/tmp/gx_empty_argv0_dir/", 1);
+  const char *emptyArgv[] = {"", NULL};
+  gx_gtest_reinit_for_testing(1, emptyArgv);
+
+  NSString *resolved = [self currentOutputFilePathString];
+  XCTAssertTrue([resolved hasPrefix:@"/tmp/gx_empty_argv0_dir/xctest"]);
+  XCTAssertTrue([resolved hasSuffix:@".xml"]);
+
+  isDir = false;
+  target = gx_gtest_copy_output_target_path(&isDir);
+  XCTAssertTrue(target != NULL);
+  XCTAssertEqualObjects(@(target), @"/tmp/gx_empty_argv0_dir");
+  XCTAssertTrue(isDir);
+  free(target);
+
+  // Explicit file target path sets isDir = false.
+  setenv("GTEST_OUTPUT", "json:/tmp/gx_explicit.json", 1);
+  gx_gtest_reinit_for_testing(1, argv);
+  isDir = true;
+  target = gx_gtest_copy_output_target_path(&isDir);
+  XCTAssertTrue(target != NULL);
+  XCTAssertEqualObjects(@(target), @"/tmp/gx_explicit.json");
+  XCTAssertFalse(isDir);
+  free(target);
 }
 
 @end

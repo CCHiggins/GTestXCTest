@@ -19,6 +19,8 @@ static _Atomic(GXTestsIMP) gOriginalTestsIMP = NULL;
 static _Atomic(SEL) gTestsSelector = NULL;
 static GXSuiteTreeCache *gRetainedTreeCache = nil;
 static _Atomic(void *) gSharedTreeCachePtr = NULL;
+static GXTestObservationReporter *gRetainedObservationReporter = nil;
+static _Atomic(void *) gSharedObservationReporterPtr = NULL;
 
 // Per-thread re-entrancy guard when invoking a custom XCTestSuite subclass's
 // overridden -tests implementation that calls [super tests].
@@ -162,6 +164,41 @@ void GXInstallXCTestSuiteFilter(void) {
     atomic_store_explicit(&gOriginalTestsIMP, replacedTests, memory_order_release);
   }
 
+  // Register the runtime-only XCTestObservation reporter (still without calling
+  // GTestBridge; report configuration is queried lazily when test execution starts).
+  GXSuiteTreeCache *capturedCache = gRetainedTreeCache;
+  gRetainedObservationReporter =
+      [[GXTestObservationReporter alloc]
+              initWithPolicy:policy
+          suppressedProvider:^NSArray<GXParsedTestName *> *(id _Nullable rootSuite) {
+            if (rootSuite != nil) {
+              return [capturedCache reportableSuppressedTestsForSuite:rootSuite];
+            }
+            return [capturedCache allReportableSuppressedTests];
+          }
+         didFinishRunHandler:^{
+           [capturedCache clearPrunedUnattachedDisabledLeaves];
+         }];
+  atomic_store_explicit(&gSharedObservationReporterPtr,
+                        (__bridge void *)gRetainedObservationReporter,
+                        memory_order_release);
+
+  Class centerClass = NSClassFromString(@"XCTestObservationCenter");
+  SEL sharedCenterSel = NSSelectorFromString(@"sharedTestObservationCenter");
+  SEL addObserverSel = NSSelectorFromString(@"addTestObserver:");
+  if (centerClass != Nil && [centerClass respondsToSelector:sharedCenterSel]) {
+    // Dynamically adopt <XCTestObservation> at runtime so XCTestObservationCenter's
+    // protocol conformance check passes without any compile-time XCTest.framework link.
+    Protocol *obsProtocol = objc_getProtocol("XCTestObservation");
+    if (obsProtocol != NULL) {
+      class_addProtocol([GXTestObservationReporter class], obsProtocol);
+    }
+    id center = ((id (*)(id, SEL))objc_msgSend)(centerClass, sharedCenterSel);
+    if (center != nil && [center respondsToSelector:addObserverSel]) {
+      ((void (*)(id, SEL, id))objc_msgSend)(center, addObserverSel, gRetainedObservationReporter);
+    }
+  }
+
   atomic_store_explicit(&gIsInstalled, true, memory_order_release);
   pthread_mutex_unlock(&gInstallMutex);
 }
@@ -173,4 +210,9 @@ BOOL GXIsXCTestSuiteFilterInstalled(void) {
 GXSuiteTreeCache * _Nullable GXSharedSuiteTreeCache(void) {
   return (__bridge GXSuiteTreeCache *)atomic_load_explicit(
       &gSharedTreeCachePtr, memory_order_acquire);
+}
+
+GXTestObservationReporter * _Nullable GXSharedTestObservationReporter(void) {
+  return (__bridge GXTestObservationReporter *)atomic_load_explicit(
+      &gSharedObservationReporterPtr, memory_order_acquire);
 }
