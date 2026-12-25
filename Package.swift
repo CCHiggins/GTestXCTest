@@ -14,7 +14,7 @@ let package = Package(
         .library(
             name: "GTestXCTest",
             type: .dynamic,
-            targets: ["GTestXCTest"]
+            targets: ["GTestXCTest", "GTestXCTestSwift"]
         ),
     ],
     targets: [
@@ -45,6 +45,12 @@ let package = Package(
                 "GTestXCTestCore",
             ],
             publicHeadersPath: "include"
+        ),
+        .target(
+            name: "GTestXCTestSwift",
+            dependencies: [
+                "GTestXCTest",
+            ]
         ),
         .testTarget(
             name: "GTestBridgeTests",

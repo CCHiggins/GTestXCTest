@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Fixed `Undefined symbols: ___llvm_profile_runtime` linker error when building `GTestXCTest` directly via `xcodebuild` on macOS (e.g., Swift Package Index `macOS (Xcode)` builds and macOS Xcode schemes with Code Coverage enabled) by adding a minimal `GTestXCTestSwift` target to the dynamic `GTestXCTest` library product.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added
