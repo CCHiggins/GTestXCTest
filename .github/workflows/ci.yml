@@ -16,6 +16,9 @@ jobs:
       - name: Build package
         run: swift build
 
+      - name: Build package via xcodebuild (macOS scheme)
+        run: xcodebuild -scheme GTestXCTest -destination 'platform=macOS,arch=arm64' build
+
       - name: Audit exported symbols
         run: ./Scripts/audit_symbols.sh
 
