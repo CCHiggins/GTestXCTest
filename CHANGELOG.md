@@ -7,10 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Added
 - **xUnit XML & GoogleTest JSON report generation**: Installs a runtime-only `XCTestObservation` reporter alongside `XCTestSuite` swizzling (zero compile-time `XCTest.framework` dependency) controlled by `--gtest_output=xml[:PATH]`, `--gtest_output=json[:PATH]`, `GTEST_OUTPUT`, and Bazel's `XML_OUTPUT_FILE` (delegating flag/env precedence to `GTestBridge`).
 - **Upstream GoogleTest `DISABLED_` & `XCTIssue` reporting fidelity**: Includes filter-matching, shard-assigned suppressed `DISABLED_` tests (`status="notrun" result="suppressed"` in XML, `"NOTRUN"`/`"SUPPRESSED"` in JSON), populates failure `type` from `XCTIssueType` (ignoring non-failing warning-severity issues and `XCTExpectFailure`), captures `XCTSkip` via `testRun.hasBeenSkipped`, records suite `+setUp`/`+tearDown` failures, and emits valid empty reports on 0-test shards.
-- **Race-free atomic report publishing**: Uses atomic temp-file `rename()` for explicit file paths and POSIX `mkstemp` → `link()` (`EEXIST` retry) → `unlink()` with shard/PID-qualified filenames in directory mode (`xml:/dir/`, `json:/dir/`) so parallel shards and concurrent test runners never clobber reports.
+- **Race-free atomic report publishing**: Uses atomic temp-file `rename()` for explicit file paths and POSIX `open(O_CREAT | O_EXCL)` → `link()` (`EEXIST` retry) → `unlink()` with shard/PID-qualified filenames in directory mode (`xml:/dir/`, `json:/dir/`) so parallel shards and concurrent test runners never clobber reports.
 
 ## [0.1.1] - 2026-12-24
 
@@ -31,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sharding protocol compliance**: Unconditionally writes `GTEST_SHARD_STATUS_FILE` when set (including when `GTEST_TOTAL_SHARDS=1` or sharding is disabled), matching upstream GoogleTest and Bazel sharding expectations.
 - **Verification & CI**: Unit tests (`GTestBridgeTests`, `GTestXCTestTests`), Thread/Address Sanitizer coverage, symbol export audit (`Scripts/audit_symbols.sh`), macOS E2E Swift/ObjC fixture + CLI flag + host GoogleTest coexistence harness (`Scripts/run_e2e_tests.sh`), real `xcodebuild` + iOS Simulator app-hosted E2E harness (`Fixtures/SampleiOSApp`, `Scripts/run_ios_e2e_tests.sh`), and GitHub Actions CI + release workflows.
 
-[Unreleased]: https://github.com/CCHiggins/GTestXCTest/compare/0.1.1...HEAD
+[Unreleased]: https://github.com/CCHiggins/GTestXCTest/compare/0.2.0...HEAD
+[0.2.0]: https://github.com/CCHiggins/GTestXCTest/compare/0.1.1...0.2.0
 [0.1.1]: https://github.com/CCHiggins/GTestXCTest/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/CCHiggins/GTestXCTest/releases/tag/0.1.0
