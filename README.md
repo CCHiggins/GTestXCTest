@@ -1,5 +1,8 @@
 # GTestXCTest
 
+[![Swift Versions](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2FCCHiggins%2FGTestXCTest%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/CCHiggins/GTestXCTest)
+[![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2FCCHiggins%2FGTestXCTest%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/CCHiggins/GTestXCTest)
+
 GoogleTest-style test filtering, `DISABLED_` test handling, deterministic test sharding, and xUnit XML / GoogleTest JSON report generation for Apple `XCTest`-based test targets (both Swift and Objective-C), packaged as a Swift Package Manager (SPM) library.
 
 `GTestXCTest` swizzles `XCTestSuite` (`-addTest:` and `-tests`) and installs a runtime-only `XCTestObservation` observer so Xcode, `xcodebuild`, and `swift test` only discover and run the tests matching your GoogleTest filter and shard assignment—and optionally emit GoogleTest-compatible XML or JSON test reports. Under the hood, it delegates filtering, sharding, and output configuration directly to a pinned upstream snapshot of [GoogleTest](https://github.com/google/googletest) compiled with hidden symbol visibility so it stays up to date, works with Swift Package Registry / source archives, and never collides with a host project's own GoogleTest dependency.
